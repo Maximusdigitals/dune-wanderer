@@ -1,0 +1,2171 @@
+import * as THREE from 'three';
+import './style.css';
+
+const $ = (id) => document.getElementById(id);
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smoothstep = (edge0, edge1, x) => {
+  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const angleLerp = (a, b, t) => {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+};
+let seed = 246813579;
+const random = () => {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+};
+const rand = (min, max) => min + random() * (max - min);
+function hash2(x, z) {
+  const n = Math.sin(x * 127.1 + z * 311.7) * 43758.5453123;
+  return n - Math.floor(n);
+}
+function valueNoise(x, z) {
+  const xi = Math.floor(x), zi = Math.floor(z);
+  const xf = x - xi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = zf * zf * (3 - 2 * zf);
+  return lerp(lerp(hash2(xi, zi), hash2(xi + 1, zi), u), lerp(hash2(xi, zi + 1), hash2(xi + 1, zi + 1), u), v);
+}
+const fbm = (x, z) => valueNoise(x, z) * 0.58 + valueNoise(x * 2.17 + 13, z * 2.17 - 9) * 0.28 + valueNoise(x * 4.9 - 7, z * 4.9 + 21) * 0.14;
+
+const WORLD_RADIUS = 112;
+const PLACES = {
+  camp: { name: 'Wanderer Camp', x: 0, z: 72, r: 17, h: 3.2, color: '#ffd166' },
+  sunOasis: { name: 'Sun Oasis', x: -58, z: -18, r: 20, h: 2.4, color: '#35c4e8' },
+  mirageOasis: { name: 'Mirage Oasis', x: 58, z: -42, r: 21, h: 2.7, color: '#5ee7ff' },
+  ruins: { name: 'Broken Crown Ruins', x: 4, z: -8, r: 23, h: 5.2, color: '#fff3cf' },
+  boneField: { name: 'Bone Field', x: -38, z: 38, r: 22, h: 4.4, color: '#f4ead2' },
+  watchtower: { name: 'Old Watchtower', x: 48, z: 34, r: 18, h: 7.2, color: '#ffb454' },
+};
+function terrainHeight(x, z) {
+  const d = Math.hypot(x, z);
+  const duneA = Math.sin(x * 0.055 + z * 0.021 + fbm(x * 0.018, z * 0.018) * 5.2) * 3.4;
+  const duneB = Math.sin(z * 0.073 - x * 0.018 + 1.7) * 2.15;
+  const ripples = Math.sin(x * 0.42 + z * 0.18) * 0.11;
+  let h = 4.6 + duneA + duneB + (fbm(x * 0.032 + 4, z * 0.032 - 3) - 0.5) * 4.6 + ripples;
+  for (const place of Object.values(PLACES)) {
+    const dist = Math.hypot(x - place.x, z - place.z);
+    const w = smoothstep(place.r, place.r * 0.36, dist);
+    h = lerp(h, place.h, w * 0.94);
+  }
+  // A rising rim keeps the compact region readable and bounded without invisible walls doing all the work.
+  h += smoothstep(96, 132, d) * 22;
+  return h;
+}
+const groundY = (x, z) => terrainHeight(x, z);
+
+const container = $('game-canvas');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xd8edf2, 125, 380);
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 620);
+const hemi = new THREE.HemisphereLight(0xcdf3ff, 0xd9a35f, 1.75);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff0bd, 3.6);
+sun.position.set(72, 105, 38);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -125;
+sun.shadow.camera.right = 125;
+sun.shadow.camera.top = 125;
+sun.shadow.camera.bottom = -125;
+sun.shadow.camera.near = 15;
+sun.shadow.camera.far = 300;
+sun.shadow.bias = -0.0003;
+scene.add(sun);
+
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(430, 32, 18),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    vertexShader: `varying vec3 vWorld; void main(){ vWorld=(modelMatrix*vec4(position,1.0)).xyz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+      varying vec3 vWorld;
+      void main(){
+        vec3 dir=normalize(vWorld);
+        float h=clamp(dir.y*0.5+0.5,0.0,1.0);
+        vec3 horizon=vec3(1.0,0.86,0.62);
+        vec3 blue=vec3(0.22,0.68,0.94);
+        vec3 deep=vec3(0.05,0.38,0.78);
+        vec3 col=mix(horizon,blue,smoothstep(0.43,0.68,h));
+        col=mix(col,deep,smoothstep(0.68,1.0,h));
+        vec3 sunDir=normalize(vec3(0.55,0.72,0.29));
+        float disc=smoothstep(0.9993,0.99975,dot(dir,sunDir));
+        float glow=pow(max(dot(dir,sunDir),0.0),90.0);
+        col += vec3(1.0,0.82,0.42)*glow*0.75 + vec3(1.0,0.96,0.78)*disc*1.8;
+        gl_FragColor=vec4(col,1.0);
+      }`,
+  }),
+);
+scene.add(sky);
+
+const animated = [];
+const colliders = [];
+const cacti = [];
+const materials = {
+  sandDark: new THREE.MeshStandardMaterial({ color: 0xc98d4e, roughness: 1 }),
+  rock: new THREE.MeshStandardMaterial({ color: 0x9b6b4a, roughness: 0.96, flatShading: true }),
+  mesa: new THREE.MeshStandardMaterial({ color: 0xb96f43, roughness: 1, flatShading: true }),
+  stone: new THREE.MeshStandardMaterial({ color: 0xcbb58d, roughness: 0.94 }),
+  darkStone: new THREE.MeshStandardMaterial({ color: 0x8d7357, roughness: 0.97 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x7a4a28, roughness: 0.9 }),
+  darkWood: new THREE.MeshStandardMaterial({ color: 0x4a2d1b, roughness: 0.95 }),
+  canvas: new THREE.MeshStandardMaterial({ color: 0xf2d492, roughness: 0.9 }),
+  redCanvas: new THREE.MeshStandardMaterial({ color: 0xb84a39, roughness: 0.9 }),
+  bone: new THREE.MeshStandardMaterial({ color: 0xf2e5c8, roughness: 0.88 }),
+  palmTrunk: new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 0.95 }),
+  palmLeaf: new THREE.MeshStandardMaterial({ color: 0x2e9e62, roughness: 0.85, side: THREE.DoubleSide }),
+  cactus: new THREE.MeshStandardMaterial({ color: 0x2f9e5f, roughness: 0.82 }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xffc15e, emissive: 0x7a3c00, emissiveIntensity: 0.28, roughness: 0.38, metalness: 0.45 }),
+};
+function mesh(geometry, material, x = 0, y = 0, z = 0, parent = scene) {
+  const m = new THREE.Mesh(geometry, material);
+  m.position.set(x, y, z);
+  m.castShadow = true;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+const box = (w, h, d, material, x, y, z, parent) => mesh(new THREE.BoxGeometry(w, h, d), material, x, y, z, parent);
+const cylinder = (rt, rb, h, material, x, y, z, parent, seg = 12) => mesh(new THREE.CylinderGeometry(rt, rb, h, seg), material, x, y, z, parent);
+const cone = (r, h, material, x, y, z, parent, seg = 10) => mesh(new THREE.ConeGeometry(r, h, seg), material, x, y, z, parent);
+const sphere = (r, material, x, y, z, parent, w = 16, h = 12) => mesh(new THREE.SphereGeometry(r, w, h), material, x, y, z, parent);
+const addCollider = (x, z, r, label = 'obstacle') => colliders.push({ x, z, r, label });
+
+function buildTerrain() {
+  const size = 300, segments = 176;
+  const geo = new THREE.PlaneGeometry(size, size, segments, segments);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const low = new THREE.Color(0xc98a48), mid = new THREE.Color(0xe8b96f), high = new THREE.Color(0xffd894), shadow = new THREE.Color(0xa96a35);
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    const h = terrainHeight(x, z);
+    pos.setY(i, h);
+    const slope = Math.abs(terrainHeight(x + 1.5, z) - h) + Math.abs(terrainHeight(x, z + 1.5) - h);
+    const n = fbm(x * 0.09 + 8, z * 0.09 - 4);
+    tmp.copy(low).lerp(mid, clamp((h - 1) / 9, 0, 1)).lerp(high, clamp((h - 8) / 10, 0, 0.75));
+    if (slope > 0.72) tmp.lerp(shadow, clamp((slope - 0.72) * 0.55, 0, 0.58));
+    tmp.offsetHSL(0, 0, (n - 0.5) * 0.055);
+    colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  const terrain = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  terrain.receiveShadow = true;
+  scene.add(terrain);
+
+  for (let i = 0; i < 15; i++) {
+    const a = (i / 15) * Math.PI * 2 + rand(-0.12, 0.12);
+    const d = rand(175, 255);
+    const mesa = cylinder(rand(18, 34), rand(28, 48), rand(18, 42), materials.mesa, Math.cos(a) * d, rand(2, 9), Math.sin(a) * d, scene, 7);
+    mesa.castShadow = false;
+    mesa.receiveShadow = false;
+  }
+  const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.42, roughness: 1, depthWrite: false });
+  const clouds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 14, 9), cloudMat, 46);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < 46; i++) {
+    dummy.position.set(rand(-230, 230), rand(88, 122), rand(-230, 230));
+    dummy.rotation.set(0, random() * Math.PI, 0);
+    dummy.scale.set(rand(10, 26), rand(3.2, 6.2), rand(5, 11));
+    dummy.updateMatrix();
+    clouds.setMatrixAt(i, dummy.matrix);
+  }
+  clouds.castShadow = false; clouds.receiveShadow = false;
+  scene.add(clouds);
+  animated.push((t) => { clouds.position.x = Math.sin(t * 0.014) * 7; });
+}
+
+function scatterPoint(margin = 0) {
+  for (let tries = 0; tries < 90; tries++) {
+    const a = random() * Math.PI * 2;
+    const r = Math.sqrt(random()) * (WORLD_RADIUS - 5);
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    let blocked = false;
+    for (const place of Object.values(PLACES)) {
+      if (Math.hypot(x - place.x, z - place.z) < place.r * 0.48 + margin) blocked = true;
+    }
+    if (!blocked) return { x, z, y: groundY(x, z) };
+  }
+  return null;
+}
+
+function buildNature() {
+  const dummy = new THREE.Object3D();
+  const color = new THREE.Color();
+
+  const rockPoints = [];
+  for (let i = 0; i < 420 && rockPoints.length < 185; i++) { const p = scatterPoint(); if (p) rockPoints.push(p); }
+  const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.97, flatShading: true }), rockPoints.length);
+  rockPoints.forEach((p, i) => {
+    const s = rand(0.35, 2.15);
+    dummy.position.set(p.x, p.y + s * 0.28, p.z);
+    dummy.rotation.set(random() * 3, random() * 3, random() * 3);
+    dummy.scale.set(s, s * rand(0.55, 1.05), s * rand(0.7, 1.25));
+    dummy.updateMatrix();
+    rocks.setMatrixAt(i, dummy.matrix);
+    rocks.setColorAt(i, color.setHSL(rand(0.055, 0.09), rand(0.32, 0.52), rand(0.34, 0.52)));
+    if (s > 0.78) addCollider(p.x, p.z, s * 0.82, 'rock');
+  });
+  rocks.castShadow = true; rocks.receiveShadow = true; scene.add(rocks);
+
+  // Cacti are instanced for performance, but every position is tracked so nearby ones can shoot spikes.
+  const cactusPoints = [];
+  for (let i = 0; i < 320 && cactusPoints.length < 92; i++) { const p = scatterPoint(1); if (p) cactusPoints.push(p); }
+  const trunkGeo = new THREE.CapsuleGeometry(0.34, 1.85, 5, 10);
+  trunkGeo.translate(0, 1.25, 0);
+  const armGeo = new THREE.CapsuleGeometry(0.2, 0.82, 5, 9);
+  armGeo.translate(0, 0.48, 0);
+  const cactusTrunks = new THREE.InstancedMesh(trunkGeo, materials.cactus, cactusPoints.length);
+  const cactusArmsL = new THREE.InstancedMesh(armGeo, materials.cactus, cactusPoints.length);
+  const cactusArmsR = new THREE.InstancedMesh(armGeo, materials.cactus, cactusPoints.length);
+  const flowerGeo = new THREE.OctahedronGeometry(0.16, 0);
+  flowerGeo.translate(0, 2.48, 0);
+  const flowers = new THREE.InstancedMesh(flowerGeo, new THREE.MeshStandardMaterial({ color: 0xff6b9a, emissive: 0x7a1235, emissiveIntensity: 0.35, roughness: 0.6 }), cactusPoints.length);
+  cactusPoints.forEach((p, i) => {
+    const s = rand(0.55, 1.02);
+    const rot = random() * Math.PI * 2;
+    dummy.position.set(p.x, p.y - 0.05, p.z);
+    dummy.rotation.set(0, rot, rand(-0.04, 0.04));
+    dummy.scale.setScalar(s);
+    dummy.updateMatrix();
+    cactusTrunks.setMatrixAt(i, dummy.matrix);
+    flowers.setMatrixAt(i, dummy.matrix);
+    for (const [inst, side] of [[cactusArmsL, -1], [cactusArmsR, 1]]) {
+      dummy.position.set(p.x + Math.cos(rot) * side * 0.52 * s, p.y + 1.18 * s, p.z - Math.sin(rot) * side * 0.52 * s);
+      dummy.rotation.set(0, rot, side * 0.28);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    }
+    cacti.push({ x: p.x, z: p.z, y: p.y, scale: s, cooldown: rand(0.5, 3.5), warnT: 0 });
+    addCollider(p.x, p.z, 0.55 * s, 'cactus');
+  });
+  [cactusTrunks, cactusArmsL, cactusArmsR, flowers].forEach((m) => { m.castShadow = true; m.receiveShadow = true; scene.add(m); });
+
+  const grassCount = 1500;
+  const grassGeo = new THREE.ConeGeometry(0.09, 0.72, 5);
+  grassGeo.translate(0, 0.34, 0);
+  const grass = new THREE.InstancedMesh(grassGeo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 }), grassCount);
+  let placed = 0;
+  for (let i = 0; i < grassCount * 2 && placed < grassCount; i++) {
+    const p = scatterPoint(-4);
+    if (!p) continue;
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.rotation.set(rand(-0.28, 0.28), random() * Math.PI, rand(-0.28, 0.28));
+    dummy.scale.set(rand(0.8, 1.8), rand(0.7, 1.9), rand(0.8, 1.8));
+    dummy.updateMatrix();
+    grass.setMatrixAt(placed, dummy.matrix);
+    grass.setColorAt(placed, color.setHSL(rand(0.09, 0.16), rand(0.48, 0.78), rand(0.3, 0.48)));
+    placed++;
+  }
+  grass.count = placed;
+  grass.receiveShadow = true;
+  scene.add(grass);
+
+  const boneCount = 72;
+  const ribs = new THREE.InstancedMesh(new THREE.TorusGeometry(1.15, 0.09, 6, 18, Math.PI), materials.bone, boneCount);
+  for (let i = 0; i < boneCount; i++) {
+    const nearBones = i < 34;
+    const x = nearBones ? PLACES.boneField.x + rand(-18, 18) : rand(-95, 95);
+    const z = nearBones ? PLACES.boneField.z + rand(-18, 18) : rand(-95, 95);
+    dummy.position.set(x, groundY(x, z) + 0.08, z);
+    dummy.rotation.set(0, random() * Math.PI, rand(-0.16, 0.16));
+    dummy.scale.setScalar(rand(0.65, 1.9));
+    dummy.updateMatrix();
+    ribs.setMatrixAt(i, dummy.matrix);
+  }
+  ribs.castShadow = true; ribs.receiveShadow = true; scene.add(ribs);
+}
+
+function makePalm(x, z, scale = 1, lean = rand(-0.16, 0.16)) {
+  const y = groundY(x, z);
+  const group = new THREE.Group();
+  group.position.set(x, y, z);
+  group.rotation.z = lean;
+  group.scale.setScalar(scale);
+  scene.add(group);
+  let px = 0, py = 0;
+  for (let i = 0; i < 5; i++) {
+    const seg = cylinder(0.2 - i * 0.018, 0.24 - i * 0.018, 1.25, materials.palmTrunk, px, py + 0.6, 0, group, 8);
+    seg.rotation.z = -lean * 0.55;
+    px += lean * 1.15;
+    py += 1.13;
+  }
+  const crown = new THREE.Group();
+  crown.position.set(px, py + 0.25, 0);
+  group.add(crown);
+  for (let i = 0; i < 11; i++) {
+    const frondGroup = new THREE.Group();
+    frondGroup.rotation.y = -i / 11 * Math.PI * 2;
+    crown.add(frondGroup);
+    const frond = box(3.45, 0.07, 0.42, materials.palmLeaf, 1.62, 0.28, 0, frondGroup);
+    frond.rotation.z = -0.34;
+    const tip = box(1.35, 0.06, 0.3, materials.palmLeaf, 3.18, -0.22, 0, frondGroup);
+    tip.rotation.z = -0.72;
+  }
+  sphere(0.28, materials.wood, px + 0.25, py - 0.05, 0.15, group, 10, 8);
+  sphere(0.24, materials.wood, px - 0.22, py - 0.12, -0.12, group, 10, 8);
+  animated.push((t) => { crown.rotation.y = Math.sin(t * 0.65 + x) * 0.08; crown.rotation.z = Math.sin(t * 0.9 + z) * 0.035; });
+  addCollider(x, z, 0.48 * scale, 'palm');
+  return group;
+}
+function makeTent(x, z, rotation, material = materials.canvas, scale = 1) {
+  const y = groundY(x, z);
+  const group = new THREE.Group();
+  group.position.set(x, y, z);
+  group.rotation.y = rotation;
+  scene.add(group);
+  const roof = cone(2.5 * scale, 2.8 * scale, material, 0, 1.4 * scale, 0, group, 4);
+  roof.rotation.y = Math.PI / 4;
+  roof.scale.z = 1.35;
+  box(1.05 * scale, 1.55 * scale, 0.08, materials.darkWood, 0, 0.78 * scale, 1.82 * scale, group);
+  cylinder(0.055 * scale, 0.055 * scale, 3.4 * scale, materials.wood, 0, 1.7 * scale, 0, group, 7);
+  addCollider(x, z, 2.15 * scale, 'tent');
+  return group;
+}
+function makeCrate(x, z, rotation = 0, scale = 1) {
+  const y = groundY(x, z);
+  const crate = box(1.05 * scale, 1.05 * scale, 1.05 * scale, materials.wood, x, y + 0.53 * scale, z, scene);
+  crate.rotation.y = rotation;
+  addCollider(x, z, 0.74 * scale, 'crate');
+}
+function makeBarrel(x, z, material = materials.wood) {
+  const y = groundY(x, z);
+  cylinder(0.48, 0.55, 1.18, material, x, y + 0.59, z, scene, 12);
+  addCollider(x, z, 0.58, 'barrel');
+}
+function makeColumn(x, z, height, broken = false) {
+  const y = groundY(x, z);
+  const group = new THREE.Group();
+  group.position.set(x, y, z);
+  scene.add(group);
+  box(1.65, 0.48, 1.65, materials.darkStone, 0, 0.24, 0, group);
+  cylinder(0.6, 0.72, height, materials.stone, 0, height / 2 + 0.45, 0, group, 14);
+  if (!broken) box(1.6, 0.44, 1.6, materials.darkStone, 0, height + 0.68, 0, group);
+  addCollider(x, z, 0.86, 'ruin');
+  return group;
+}
+function makePool(place, radius = 6.4) {
+  const y = groundY(place.x, place.z);
+  const pool = mesh(
+    new THREE.CircleGeometry(radius, 42),
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: { time: { value: 0 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `
+        varying vec2 vUv; uniform float time;
+        void main(){
+          vec2 p=vUv-0.5; float d=length(p)*2.0;
+          float ripple=sin(d*28.0-time*2.6)*0.5+0.5;
+          vec3 deep=vec3(0.02,0.42,0.68); vec3 bright=vec3(0.25,0.86,0.96);
+          vec3 col=mix(bright,deep,smoothstep(0.1,1.0,d))+ripple*0.08;
+          float alpha=(1.0-smoothstep(0.88,1.0,d))*0.9;
+          gl_FragColor=vec4(col,alpha);
+        }`,
+    }),
+    place.x, y + 0.16, place.z, scene,
+  );
+  pool.rotation.x = -Math.PI / 2;
+  pool.castShadow = false;
+  pool.receiveShadow = true;
+  const rim = mesh(new THREE.TorusGeometry(radius + 0.25, 0.32, 8, 48), materials.sandDark, place.x, y + 0.12, place.z, scene);
+  rim.rotation.x = Math.PI / 2;
+  rim.scale.z = 0.45;
+  animated.push((t) => { pool.material.uniforms.time.value = t; });
+  return pool;
+}
+
+function buildLandmarks() {
+  const camp = PLACES.camp;
+  makeTent(camp.x - 7, camp.z + 3, 0.65);
+  makeTent(camp.x + 7.5, camp.z + 4, -0.55, materials.redCanvas, 0.94);
+  makeTent(camp.x - 3, camp.z - 8, 2.75, materials.canvas, 0.84);
+  makeCrate(camp.x + 4.8, camp.z + 1.4, 0.4); makeCrate(camp.x + 5.9, camp.z + 2.4, -0.2, 0.82);
+  makeBarrel(camp.x - 4.8, camp.z + 1.2, new THREE.MeshStandardMaterial({ color: 0x2a9dcc, roughness: 0.65 }));
+  makeBarrel(camp.x - 5.7, camp.z + 2.2);
+  makePalm(camp.x - 10, camp.z - 4, 1.05); makePalm(camp.x + 11, camp.z - 5, 0.92);
+  const campFlagPole = cylinder(0.06, 0.08, 5.4, materials.darkWood, camp.x + 3.5, groundY(camp.x + 3.5, camp.z - 4) + 2.7, camp.z - 4, scene, 8);
+  const campFlag = mesh(new THREE.PlaneGeometry(1.7, 1.05, 5, 3), new THREE.MeshStandardMaterial({ color: 0x15917b, side: THREE.DoubleSide, roughness: 0.9 }), camp.x + 4.42, groundY(camp.x + 3.5, camp.z - 4) + 4.75, camp.z - 4, scene);
+  animated.push((t) => { campFlag.rotation.y = Math.sin(t * 3.2) * 0.22; });
+
+  for (const place of [PLACES.sunOasis, PLACES.mirageOasis]) {
+    makePool(place, place === PLACES.sunOasis ? 6.7 : 6.2);
+    const palmCount = place === PLACES.sunOasis ? 9 : 7;
+    for (let i = 0; i < palmCount; i++) {
+      const a = (i / palmCount) * Math.PI * 2 + rand(-0.22, 0.22);
+      const r = rand(8.2, 12.5);
+      makePalm(place.x + Math.cos(a) * r, place.z + Math.sin(a) * r, rand(0.82, 1.22));
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = random() * Math.PI * 2, r = rand(7.4, 10.5);
+      const x = place.x + Math.cos(a) * r, z = place.z + Math.sin(a) * r;
+      const rock = mesh(new THREE.DodecahedronGeometry(rand(0.45, 1.05), 0), materials.rock, x, groundY(x, z) + 0.35, z, scene);
+      rock.rotation.set(random() * 3, random() * 3, random() * 3);
+      addCollider(x, z, 0.72, 'rock');
+    }
+  }
+
+  const ruins = PLACES.ruins;
+  makeColumn(ruins.x - 7, ruins.z - 5, 6.2); makeColumn(ruins.x + 7, ruins.z - 5, 4.4, true);
+  makeColumn(ruins.x - 7, ruins.z + 6, 3.4, true); makeColumn(ruins.x + 7, ruins.z + 6, 6.8);
+  makeColumn(ruins.x, ruins.z - 10, 5.1, true);
+  const lintel = box(15.2, 0.9, 1.55, materials.stone, ruins.x, groundY(ruins.x, ruins.z - 5) + 7.05, ruins.z - 5, scene);
+  lintel.rotation.z = -0.03;
+  const arch = mesh(new THREE.TorusGeometry(5.4, 0.72, 9, 24, Math.PI), materials.stone, ruins.x, groundY(ruins.x, ruins.z + 1) + 4.7, ruins.z + 1, scene);
+  arch.rotation.y = 0.35;
+  for (let i = 0; i < 18; i++) {
+    const x = ruins.x + rand(-12, 12), z = ruins.z + rand(-11, 11);
+    const block = box(rand(0.8, 2.4), rand(0.45, 1.15), rand(0.8, 1.9), i % 3 ? materials.stone : materials.darkStone, x, groundY(x, z) + 0.36, z, scene);
+    block.rotation.set(rand(-0.24, 0.24), random() * Math.PI, rand(-0.24, 0.24));
+    if (i % 3 === 0) addCollider(x, z, 0.9, 'ruin');
+  }
+
+  const tower = PLACES.watchtower;
+  const towerY = groundY(tower.x, tower.z);
+  cylinder(2.5, 3.3, 10.5, materials.darkStone, tower.x, towerY + 5.25, tower.z, scene, 10);
+  cylinder(3.5, 3.5, 0.65, materials.wood, tower.x, towerY + 10.8, tower.z, scene, 10);
+  cone(4.1, 3.2, materials.redCanvas, tower.x, towerY + 13.1, tower.z, scene, 8);
+  box(1.1, 2.1, 0.16, materials.darkWood, tower.x, towerY + 7.8, tower.z + 2.72, scene);
+  addCollider(tower.x, tower.z, 3.35, 'watchtower');
+
+  const skull = sphere(1.65, materials.bone, PLACES.boneField.x, groundY(PLACES.boneField.x, PLACES.boneField.z) + 1.25, PLACES.boneField.z, scene, 18, 13);
+  skull.scale.set(1.25, 0.9, 1.55);
+  for (const side of [-1, 1]) {
+    sphere(0.34, new THREE.MeshBasicMaterial({ color: 0x2b1d12 }), PLACES.boneField.x + side * 0.72, groundY(PLACES.boneField.x, PLACES.boneField.z) + 1.45, PLACES.boneField.z + 2.25, scene, 10, 8).castShadow = false;
+    const horn = cone(0.28, 2.5, materials.bone, PLACES.boneField.x + side * 1.85, groundY(PLACES.boneField.x, PLACES.boneField.z) + 2.0, PLACES.boneField.z + 0.4, scene, 8);
+    horn.rotation.z = side * -0.95;
+  }
+  addCollider(PLACES.boneField.x, PLACES.boneField.z, 2.2, 'bones');
+}
+
+const state = {
+  mode: 'start',
+  time: 0,
+  questStage: 0,
+  questComplete: false,
+  score: 0,
+  kills: 0,
+  discovered: new Set(),
+  toastTimer: 0,
+  locationTimer: 0,
+  shake: 0,
+  muted: false,
+  startedAt: 0,
+  windAngle: -0.65,
+  windStrength: 0.65,
+  gust: 0,
+  encounterTimer: 9,
+  raptorTimer: 24,
+};
+const player = {
+  root: null, tilt: null, sail: null, scarf: null, armL: null, armR: null, legL: null, legR: null,
+  catapult: null, catapultArm: null, loadedStone: null,
+  pos: new THREE.Vector3(0, 0, 61),
+  heading: Math.PI,
+  speed: 0,
+  vy: 0,
+  airborne: false,
+  airTime: 0,
+  steer: 0,
+  hp: 110,
+  maxHp: 110,
+  water: 0,
+  stones: 18,
+  firePots: 4,
+  level: 1,
+  xp: 0,
+  xpNext: 90,
+  damageMul: 1,
+  sailMul: 1,
+  reload: 0,
+  fireAnim: 0,
+  dashCd: 0,
+  dashT: 0,
+  invulnT: 0,
+  hurtT: 0,
+  crashCd: 0,
+  deadT: 0,
+};
+const projectiles = [];
+const pickups = [];
+const burrowers = [];
+const raptors = [];
+const tornadoes = [];
+let mimic = null;
+let objectiveMarker = null;
+
+const audio = {
+  ctx: null, master: null,
+  init() {
+    if (this.ctx) { this.ctx.resume(); return; }
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    this.ctx = new AudioCtx();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = state.muted ? 0 : 0.4;
+    this.master.connect(this.ctx.destination);
+    const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate * 2, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.32;
+    const wind = this.ctx.createBufferSource(); wind.buffer = buffer; wind.loop = true;
+    const filter = this.ctx.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = 620; filter.Q.value = 0.55;
+    const gain = this.ctx.createGain(); gain.gain.value = 0.045;
+    wind.connect(filter).connect(gain).connect(this.master);
+    wind.start();
+  },
+  tone(freq, dur = 0.15, type = 'sine', volume = 0.14, slide = 0) {
+    if (!this.ctx || state.muted) return;
+    const t = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator(), gain = this.ctx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, t);
+    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(28, freq + slide), t + dur);
+    gain.gain.setValueAtTime(volume, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    osc.connect(gain).connect(this.master);
+    osc.start(t); osc.stop(t + dur + 0.02);
+  },
+  noise(dur = 0.14, volume = 0.12, freq = 900) {
+    if (!this.ctx || state.muted) return;
+    const t = this.ctx.currentTime;
+    const buffer = this.ctx.createBuffer(1, this.ctx.sampleRate * dur, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    const src = this.ctx.createBufferSource(); src.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter(); filter.type = 'bandpass'; filter.frequency.value = freq;
+    const gain = this.ctx.createGain(); gain.gain.value = volume;
+    src.connect(filter).connect(gain).connect(this.master);
+    src.start(t);
+  },
+  fire(firePot = false) { this.noise(0.18, 0.14, firePot ? 520 : 880); this.tone(firePot ? 150 : 210, 0.16, 'triangle', 0.12, -70); },
+  hit() { this.tone(125, 0.13, 'triangle', 0.18, -45); this.noise(0.08, 0.1, 480); },
+  hurt() { this.tone(185, 0.18, 'sawtooth', 0.1, -85); },
+  splash() { this.noise(0.42, 0.13, 1250); this.tone(520, 0.25, 'sine', 0.08, 220); },
+  roar() { this.tone(82, 0.75, 'sawtooth', 0.22, 55); this.noise(0.65, 0.16, 260); },
+  quest() { [523, 659, 784].forEach((f, i) => setTimeout(() => this.tone(f, 0.24, 'triangle', 0.12), i * 95)); },
+  level() { [392, 523, 659, 880].forEach((f, i) => setTimeout(() => this.tone(f, 0.3, 'triangle', 0.13), i * 105)); },
+};
+
+const particleCapacity = 1600;
+const particlePositions = new Float32Array(particleCapacity * 3);
+const particleColors = new Float32Array(particleCapacity * 3);
+const particleData = Array.from({ length: particleCapacity }, () => ({ life: 0, vx: 0, vy: 0, vz: 0, gravity: 0, drag: 1 }));
+let particleCursor = 0;
+let particlePoints = null;
+let windSand = null;
+function buildParticles() {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(particleColors, 3));
+  for (let i = 0; i < particleCapacity; i++) particlePositions[i * 3 + 1] = -100;
+  particlePoints = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.18, vertexColors: true, transparent: true, opacity: 0.94, depthWrite: false }));
+  particlePoints.frustumCulled = false;
+  scene.add(particlePoints);
+
+  const count = 850;
+  const pos = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = rand(-75, 75);
+    pos[i * 3 + 1] = rand(0.3, 15);
+    pos[i * 3 + 2] = rand(-75, 75);
+  }
+  const windGeo = new THREE.BufferGeometry();
+  windGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  windSand = new THREE.Points(windGeo, new THREE.PointsMaterial({ color: 0xffe2a8, size: 0.13, transparent: true, opacity: 0.58, depthWrite: false }));
+  windSand.frustumCulled = false;
+  scene.add(windSand);
+}
+function spawnParticles(pos, count, colorHex, speed = 4, life = 0.65, gravity = -5, up = 0.75) {
+  const color = new THREE.Color(colorHex);
+  for (let n = 0; n < count; n++) {
+    const i = particleCursor;
+    particleCursor = (particleCursor + 1) % particleCapacity;
+    const p = particleData[i];
+    const a = random() * Math.PI * 2;
+    const horizontal = rand(0.12, 1) * speed;
+    p.life = life * rand(0.55, 1.2);
+    p.vx = Math.cos(a) * horizontal;
+    p.vz = Math.sin(a) * horizontal;
+    p.vy = rand(0.05, up) * speed;
+    p.gravity = gravity;
+    p.drag = rand(0.9, 0.986);
+    particlePositions[i * 3] = pos.x + rand(-0.16, 0.16);
+    particlePositions[i * 3 + 1] = pos.y + rand(-0.12, 0.18);
+    particlePositions[i * 3 + 2] = pos.z + rand(-0.16, 0.16);
+    const shade = rand(0.72, 1.22);
+    particleColors[i * 3] = color.r * shade;
+    particleColors[i * 3 + 1] = color.g * shade;
+    particleColors[i * 3 + 2] = color.b * shade;
+  }
+}
+function updateParticles(dt) {
+  for (let i = 0; i < particleCapacity; i++) {
+    const p = particleData[i];
+    if (p.life <= 0) continue;
+    p.life -= dt;
+    if (p.life <= 0) { particlePositions[i * 3 + 1] = -100; continue; }
+    p.vy += p.gravity * dt;
+    const drag = Math.pow(p.drag, dt * 60);
+    p.vx *= drag; p.vy *= drag; p.vz *= drag;
+    particlePositions[i * 3] += p.vx * dt;
+    particlePositions[i * 3 + 1] += p.vy * dt;
+    particlePositions[i * 3 + 2] += p.vz * dt;
+  }
+  particlePoints.geometry.attributes.position.needsUpdate = true;
+  particlePoints.geometry.attributes.color.needsUpdate = true;
+  if (windSand) {
+    const arr = windSand.geometry.attributes.position.array;
+    const wx = Math.sin(state.windAngle) * (7 + state.gust * 10);
+    const wz = Math.cos(state.windAngle) * (7 + state.gust * 10);
+    for (let i = 0; i < arr.length; i += 3) {
+      arr[i] += (wx + Math.sin(state.time * 2 + i) * 1.4) * dt;
+      arr[i + 1] += Math.sin(state.time * 1.7 + i * 0.13) * dt * 0.7;
+      arr[i + 2] += (wz + Math.cos(state.time * 1.8 + i) * 1.2) * dt;
+      const dx = arr[i] - player.pos.x, dz = arr[i + 2] - player.pos.z;
+      if (Math.abs(dx) > 82) arr[i] = player.pos.x - Math.sign(dx) * 78;
+      if (Math.abs(dz) > 82) arr[i + 2] = player.pos.z - Math.sign(dz) * 78;
+      const ground = groundY(arr[i], arr[i + 2]);
+      if (arr[i + 1] < ground + 0.25) arr[i + 1] = ground + rand(0.4, 5);
+      if (arr[i + 1] > ground + 18) arr[i + 1] = ground + rand(0.5, 4);
+    }
+    windSand.geometry.attributes.position.needsUpdate = true;
+  }
+}
+const damageLayer = $('damage-numbers');
+function spawnDamageNumber(worldPos, text, kind = '') {
+  const el = document.createElement('div');
+  el.className = `damage-number ${kind}`;
+  el.textContent = text;
+  damageLayer.appendChild(el);
+  const projected = worldPos.clone().project(camera);
+  el.style.left = `${(projected.x * 0.5 + 0.5) * window.innerWidth + rand(-18, 18)}px`;
+  el.style.top = `${(-projected.y * 0.5 + 0.5) * window.innerHeight + rand(-8, 8)}px`;
+  setTimeout(() => el.remove(), 790);
+}
+
+function sailTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff1cf'; ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#15917b'; ctx.fillRect(0, 0, 256, 42); ctx.fillRect(0, 214, 256, 42);
+  ctx.fillStyle = '#ff8c42'; ctx.beginPath(); ctx.arc(128, 128, 52, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff1cf'; ctx.beginPath(); ctx.arc(128, 128, 34, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(122,74,40,0.35)'; ctx.lineWidth = 3;
+  for (let i = 1; i < 6; i++) { ctx.beginPath(); ctx.moveTo(i * 42, 0); ctx.lineTo(i * 42, 256); ctx.stroke(); }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+function createPlayer() {
+  player.root = new THREE.Group();
+  player.tilt = new THREE.Group();
+  player.root.add(player.tilt);
+  scene.add(player.root);
+
+  const boardShape = new THREE.Shape();
+  boardShape.moveTo(0, 2.35);
+  boardShape.quadraticCurveTo(0.72, 1.45, 0.68, -0.4);
+  boardShape.quadraticCurveTo(0.62, -1.85, 0, -2.25);
+  boardShape.quadraticCurveTo(-0.62, -1.85, -0.68, -0.4);
+  boardShape.quadraticCurveTo(-0.72, 1.45, 0, 2.35);
+  const boardGeo = new THREE.ExtrudeGeometry(boardShape, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.06, bevelSegments: 2 });
+  boardGeo.rotateX(Math.PI / 2);
+  const board = mesh(boardGeo, new THREE.MeshStandardMaterial({ color: 0x8a542f, roughness: 0.72 }), 0, 0.28, 0, player.tilt);
+  board.scale.set(1, 1, 1);
+  box(0.16, 0.1, 3.7, materials.gold, 0, 0.43, 0, player.tilt);
+  for (const z of [-1.45, 1.35]) box(1.05, 0.09, 0.18, materials.darkWood, 0, 0.45, z, player.tilt);
+
+  const mast = cylinder(0.055, 0.075, 4.65, materials.darkWood, 0, 2.55, 0.55, player.tilt, 9);
+  mast.rotation.x = -0.06;
+  const boom = cylinder(0.045, 0.055, 3.05, materials.wood, -1.18, 1.04, 0.18, player.tilt, 8);
+  boom.rotation.z = Math.PI / 2 - 0.08;
+  boom.rotation.y = -0.22;
+  const sailGeo = new THREE.BufferGeometry();
+  const verts = new Float32Array([
+    0, 4.72, 0.48,  0, 1.02, 0.48,  -2.55, 1.08, -0.18,
+    0, 4.72, 0.48,  -2.55, 1.08, -0.18,  -1.28, 3.05, 0.18,
+  ]);
+  const uvs = new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0.58, 0.55]);
+  sailGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  sailGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  sailGeo.computeVertexNormals();
+  player.sail = mesh(sailGeo, new THREE.MeshStandardMaterial({ map: sailTexture(), side: THREE.DoubleSide, roughness: 0.86 }), 0, 0, 0, player.tilt);
+  player.sail.castShadow = true;
+
+  const skin = new THREE.MeshStandardMaterial({ color: 0x9a6544, roughness: 0.72 });
+  const robe = new THREE.MeshStandardMaterial({ color: 0x15917b, roughness: 0.88 });
+  const robe2 = new THREE.MeshStandardMaterial({ color: 0x24425a, roughness: 0.9 });
+  const scarfMat = new THREE.MeshStandardMaterial({ color: 0xff8c42, roughness: 0.85, side: THREE.DoubleSide });
+  const wanderer = new THREE.Group();
+  wanderer.position.set(-0.28, 0.48, -0.48);
+  player.tilt.add(wanderer);
+  const torso = mesh(new THREE.CylinderGeometry(0.34, 0.5, 0.98, 10), robe, 0, 0.92, 0, wanderer);
+  torso.scale.z = 0.78;
+  const belt = mesh(new THREE.TorusGeometry(0.42, 0.07, 7, 18), materials.gold, 0, 0.52, 0, wanderer);
+  belt.rotation.x = Math.PI / 2;
+  sphere(0.31, skin, 0, 1.72, 0, wanderer, 18, 14);
+  const turban = mesh(new THREE.TorusGeometry(0.31, 0.14, 8, 18), scarfMat, 0, 1.88, 0, wanderer);
+  turban.rotation.x = Math.PI / 2;
+  sphere(0.25, scarfMat, 0, 2.02, -0.03, wanderer, 14, 10).scale.y = 0.72;
+  player.scarf = mesh(new THREE.PlaneGeometry(0.34, 1.35, 1, 6), scarfMat, 0, 1.48, -0.42, wanderer);
+  player.scarf.rotation.x = 0.55;
+  function arm(side) {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(side * 0.44, 1.28, 0);
+    wanderer.add(shoulder);
+    mesh(new THREE.CapsuleGeometry(0.13, 0.48, 5, 10), robe, 0, -0.34, 0, shoulder);
+    sphere(0.14, skin, 0, -0.68, 0, shoulder, 10, 8);
+    return shoulder;
+  }
+  function leg(side) {
+    const hip = new THREE.Group();
+    hip.position.set(side * 0.21, 0.48, 0);
+    wanderer.add(hip);
+    mesh(new THREE.CapsuleGeometry(0.15, 0.5, 5, 10), robe2, 0, -0.34, 0, hip);
+    box(0.23, 0.15, 0.4, materials.darkWood, 0, -0.72, 0.08, hip);
+    return hip;
+  }
+  player.armL = arm(-1); player.armR = arm(1); player.legL = leg(-1); player.legR = leg(1);
+  player.armL.rotation.set(-0.55, 0, 0.38);
+  player.armR.rotation.set(-0.78, 0, -0.28);
+  player.legL.rotation.x = -0.28;
+  player.legR.rotation.x = 0.34;
+
+  player.catapult = new THREE.Group();
+  player.catapult.position.set(0.62, 0.52, 1.58);
+  player.catapult.scale.setScalar(1.14);
+  player.tilt.add(player.catapult);
+  box(0.95, 0.18, 0.95, materials.darkWood, 0, 0.08, 0, player.catapult);
+  for (const side of [-1, 1]) {
+    const support = box(0.13, 0.78, 0.13, materials.wood, side * 0.34, 0.48, 0, player.catapult);
+    support.rotation.x = side * 0.08;
+  }
+  const axle = cylinder(0.055, 0.055, 0.82, materials.gold, 0, 0.78, 0, player.catapult, 8);
+  axle.rotation.z = Math.PI / 2;
+  player.catapultArm = new THREE.Group();
+  player.catapultArm.position.set(0, 0.78, 0);
+  player.catapult.add(player.catapultArm);
+  box(0.13, 1.18, 0.13, materials.wood, 0, 0.48, 0, player.catapultArm);
+  const bucket = mesh(new THREE.SphereGeometry(0.27, 12, 7, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55), materials.darkWood, 0, 1.08, 0, player.catapultArm);
+  bucket.rotation.x = Math.PI;
+  player.loadedStone = sphere(0.2, materials.rock, 0, 1.18, 0, player.catapultArm, 10, 8);
+  player.catapultArm.rotation.x = 0.72;
+
+  const waterSkin = sphere(0.34, new THREE.MeshStandardMaterial({ color: 0x2a9dcc, roughness: 0.55 }), -0.58, 0.72, -1.35, player.tilt, 12, 9);
+  waterSkin.scale.set(0.8, 1.05, 0.8);
+  player.pos.y = groundY(player.pos.x, player.pos.z) + 0.12;
+  player.root.position.copy(player.pos);
+  player.root.rotation.y = player.heading;
+}
+
+function makeObjectiveMarker() {
+  objectiveMarker = new THREE.Group();
+  const diamond = mesh(new THREE.OctahedronGeometry(0.5, 0), new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0xa85b00, emissiveIntensity: 1.8, roughness: 0.3 }), 0, 0, 0, objectiveMarker);
+  diamond.scale.y = 1.55;
+  const beam = cylinder(0.09, 0.34, 13, new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.24, blending: THREE.AdditiveBlending, depthWrite: false }), 0, -6.2, 0, objectiveMarker, 12);
+  beam.castShadow = false;
+  scene.add(objectiveMarker);
+}
+
+function createPickups() {
+  const spots = [
+    { x: -18, z: 42, type: 'stones' }, { x: 24, z: 18, type: 'fire' }, { x: -34, z: -34, type: 'stones' },
+    { x: 18, z: -28, type: 'stones' }, { x: 66, z: -12, type: 'fire' }, { x: -68, z: 18, type: 'stones' },
+    { x: 42, z: 58, type: 'stones' }, { x: -52, z: 62, type: 'fire' },
+  ];
+  for (const spot of spots) {
+    const y = groundY(spot.x, spot.z);
+    const group = new THREE.Group();
+    group.position.set(spot.x, y, spot.z);
+    scene.add(group);
+    if (spot.type === 'stones') {
+      for (let i = 0; i < 6; i++) {
+        const s = sphere(rand(0.22, 0.42), materials.rock, rand(-0.55, 0.55), rand(0.18, 0.55), rand(-0.55, 0.55), group, 9, 7);
+        s.scale.y = 0.78;
+      }
+    } else {
+      cylinder(0.42, 0.52, 0.82, new THREE.MeshStandardMaterial({ color: 0xb84a39, roughness: 0.7 }), 0, 0.44, 0, group, 12);
+      const flame = cone(0.28, 0.72, new THREE.MeshBasicMaterial({ color: 0xff8c42, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }), 0, 1.18, 0, group, 9);
+      flame.castShadow = false;
+      animated.push((t) => { flame.scale.y = 1 + Math.sin(t * 9 + spot.x) * 0.16; });
+    }
+    const marker = mesh(new THREE.OctahedronGeometry(0.24, 0), materials.gold, 0, 1.75, 0, group);
+    marker.scale.y = 1.45;
+    pickups.push({ ...spot, group, marker, taken: false, respawn: 0, phase: random() * 10 });
+  }
+}
+
+function createBurrower(x, z) {
+  const group = new THREE.Group();
+  const y = groundY(x, z);
+  group.position.set(x, y - 2.6, z);
+  scene.add(group);
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x8a5a3b, roughness: 0.92 });
+  const bellyMat = new THREE.MeshStandardMaterial({ color: 0xd9b77c, roughness: 0.9 });
+  const segments = [];
+  for (let i = 0; i < 5; i++) {
+    const seg = sphere(0.78 - i * 0.09, i % 2 ? bellyMat : bodyMat, 0, 0.75 + Math.sin(i * 0.7) * 0.18, -i * 0.72, group, 14, 10);
+    seg.scale.set(1, 0.82, 1.12);
+    segments.push(seg);
+  }
+  const head = sphere(0.82, bodyMat, 0, 0.92, 0.72, group, 16, 12);
+  head.scale.set(1.05, 0.82, 1.12);
+  const jaw = box(1.05, 0.28, 0.95, bellyMat, 0, 0.48, 1.05, group);
+  jaw.rotation.x = 0.28;
+  for (let i = -3; i <= 3; i++) {
+    cone(0.09, 0.42, materials.bone, i * 0.18, 0.72, 1.48, group, 6).rotation.x = Math.PI;
+    cone(0.08, 0.36, materials.bone, i * 0.18, 0.48, 1.42, group, 6);
+  }
+  for (const side of [-1, 1]) {
+    sphere(0.13, new THREE.MeshBasicMaterial({ color: 0xffd166 }), side * 0.38, 1.28, 1.28, group, 9, 7).castShadow = false;
+    const claw = cone(0.16, 0.82, materials.bone, side * 0.82, 0.42, 0.62, group, 7);
+    claw.rotation.z = side * 0.85;
+    claw.rotation.x = 0.55;
+  }
+  for (let i = 0; i < 7; i++) cone(0.16, 0.62, materials.darkStone, 0, 1.55 - i * 0.06, 0.25 - i * 0.48, group, 6).rotation.x = -0.35;
+  const mound = cone(1.55, 0.72, materials.sandDark, x, y + 0.18, z, scene, 18);
+  mound.scale.z = 0.78;
+  const bar = document.createElement('div');
+  bar.className = 'enemy-bar';
+  bar.innerHTML = `<div class="enemy-name">Sand Maw</div><div class="track"><div class="fill"></div></div>`;
+  $('enemy-bars').appendChild(bar);
+  const enemy = {
+    type: 'burrower', name: 'Sand Maw', group, segments, mound, bar, barFill: bar.querySelector('.fill'),
+    home: new THREE.Vector3(x, y, z), pos: group.position,
+    hp: 82, maxHp: 82, damage: 15, xp: 46, speed: rand(7.2, 8.6),
+    state: 'dormant', stateT: rand(1, 5), attackCd: 0, flashT: 0, stunT: 0, dead: false, deathT: 0,
+    heading: rand(0, Math.PI * 2), leapT: 0, vy: 0,
+  };
+  burrowers.push(enemy);
+  return enemy;
+}
+function createBurrowers() {
+  const spots = [[-24, 28], [28, 6], [-44, -38], [22, -58], [66, 18], [-72, -48], [8, 34], [52, -68]];
+  spots.forEach(([x, z]) => createBurrower(x, z));
+}
+
+function createRaptor() {
+  const group = new THREE.Group();
+  scene.add(group);
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x6d4c9f, roughness: 0.82 });
+  const wingMat = new THREE.MeshStandardMaterial({ color: 0x3d2a63, roughness: 0.88, side: THREE.DoubleSide });
+  const body = sphere(0.62, bodyMat, 0, 0, 0, group, 14, 10);
+  body.scale.set(0.82, 0.72, 1.55);
+  sphere(0.38, bodyMat, 0, 0.22, 0.92, group, 12, 9);
+  cone(0.22, 0.78, materials.gold, 0, 0.16, 1.48, group, 8).rotation.x = Math.PI / 2;
+  for (const side of [-1, 1]) sphere(0.075, new THREE.MeshBasicMaterial({ color: 0xffd166 }), side * 0.2, 0.38, 1.18, group, 8, 6).castShadow = false;
+  const wings = [];
+  for (const side of [-1, 1]) {
+    const wing = new THREE.Group();
+    wing.position.set(side * 0.42, 0.22, 0.05);
+    group.add(wing);
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0); shape.lineTo(side * 2.8, 0.55); shape.lineTo(side * 3.5, -0.45); shape.lineTo(side * 1.35, -0.72); shape.lineTo(0, -0.42);
+    const geo = new THREE.ShapeGeometry(shape);
+    geo.rotateX(-Math.PI / 2);
+    mesh(geo, wingMat, 0, 0, 0, wing);
+    wings.push({ wing, side });
+  }
+  const tail = cone(0.42, 1.35, wingMat, 0, 0, -1.25, group, 7);
+  tail.rotation.x = -Math.PI / 2;
+  tail.scale.x = 1.5;
+  const bar = document.createElement('div');
+  bar.className = 'enemy-bar';
+  bar.innerHTML = `<div class="enemy-name">Dune Raptor</div><div class="track"><div class="fill"></div></div>`;
+  $('enemy-bars').appendChild(bar);
+  const raptor = {
+    type: 'raptor', name: 'Dune Raptor', group, wings, bar, barFill: bar.querySelector('.fill'),
+    pos: group.position, hp: 58, maxHp: 58, damage: 12, xp: 52,
+    state: 'hidden', stateT: 0, angle: 0, center: new THREE.Vector3(), flashT: 0, stunT: 0, dead: false, deathT: 0, attackCd: 0,
+  };
+  group.visible = false;
+  raptors.push(raptor);
+  return raptor;
+}
+
+function createMimic() {
+  const place = PLACES.mirageOasis;
+  const y = groundY(place.x, place.z);
+  const group = new THREE.Group();
+  group.position.set(place.x, y - 3.4, place.z);
+  scene.add(group);
+  const flesh = new THREE.MeshStandardMaterial({ color: 0x8e3b4f, roughness: 0.78 });
+  const darkFlesh = new THREE.MeshStandardMaterial({ color: 0x552338, roughness: 0.86 });
+  const body = sphere(5.8, flesh, 0, 1.1, 0, group, 28, 18);
+  body.scale.set(1.12, 0.48, 1.12);
+  const mouth = cylinder(4.65, 5.25, 1.15, darkFlesh, 0, 2.15, 0, group, 36);
+  mouth.scale.z = 1;
+  const tongue = sphere(2.7, new THREE.MeshStandardMaterial({ color: 0xd95d7a, roughness: 0.55 }), 0, 2.42, 0.5, group, 20, 13);
+  tongue.scale.set(1.05, 0.28, 1.25);
+  const teeth = [];
+  for (let i = 0; i < 34; i++) {
+    const a = (i / 34) * Math.PI * 2;
+    const tooth = cone(rand(0.24, 0.42), rand(1.15, 2.05), materials.bone, Math.cos(a) * 4.55, 3.05, Math.sin(a) * 4.55, group, 7);
+    tooth.rotation.z = Math.cos(a) * 0.34;
+    tooth.rotation.x = -Math.sin(a) * 0.34;
+    teeth.push(tooth);
+  }
+  const eyes = [];
+  for (const side of [-1, 1]) {
+    const stalk = cylinder(0.16, 0.24, 2.5, flesh, side * 2.7, 4.15, -2.4, group, 9);
+    stalk.rotation.z = side * -0.24;
+    const eye = sphere(0.62, new THREE.MeshStandardMaterial({ color: 0xfff3cf, roughness: 0.35 }), side * 3.05, 5.55, -2.4, group, 16, 12);
+    const pupil = sphere(0.24, new THREE.MeshBasicMaterial({ color: 0x1b1020 }), side * 3.05, 5.62, -1.86, group, 10, 8);
+    pupil.castShadow = false;
+    eyes.push({ eye, pupil, side });
+  }
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const fin = cone(0.5, 2.2, darkFlesh, Math.cos(a) * 5.8, 1.35, Math.sin(a) * 5.8, group, 6);
+    fin.rotation.z = Math.cos(a) * 0.75;
+    fin.rotation.x = -Math.sin(a) * 0.75;
+  }
+  mimic = {
+    type: 'mimic', name: 'Oasis Mimic', group, body, mouth, tongue, teeth, eyes,
+    pos: group.position, home: new THREE.Vector3(place.x, y, place.z),
+    hp: 360, maxHp: 360, damage: 24, xp: 220, speed: 8.7,
+    state: 'dormant', stateT: 0, attackCd: 1.2, flashT: 0, stunT: 0, dead: false, deathT: 0,
+    heading: 0, lungeT: 0, revealed: false,
+  };
+  group.visible = false;
+  return mimic;
+}
+
+function createTornado(x, z) {
+  const group = new THREE.Group();
+  group.position.set(x, groundY(x, z), z);
+  scene.add(group);
+  const mat = new THREE.MeshBasicMaterial({ color: 0xf7d9a0, transparent: true, opacity: 0.34, depthWrite: false, side: THREE.DoubleSide });
+  const funnel = cone(3.6, 17, mat, 0, 8.5, 0, group, 28);
+  funnel.rotation.x = Math.PI;
+  funnel.castShadow = false;
+  const rings = [];
+  for (let i = 0; i < 7; i++) {
+    const ring = mesh(new THREE.TorusGeometry(0.75 + i * 0.42, 0.09, 6, 32), new THREE.MeshBasicMaterial({ color: 0xfff0bd, transparent: true, opacity: 0.42, depthWrite: false }), 0, 1.2 + i * 2.25, 0, group);
+    ring.rotation.x = Math.PI / 2;
+    ring.castShadow = false;
+    rings.push(ring);
+  }
+  const tornado = { group, funnel, rings, pos: group.position, angle: rand(0, Math.PI * 2), speed: rand(2.2, 3.8), turn: rand(-0.16, 0.16), throwCd: 0 };
+  tornadoes.push(tornado);
+  return tornado;
+}
+function createTornadoes() {
+  createTornado(-18, -42);
+  createTornado(38, 52);
+  createTornado(72, -70);
+}
+
+const keys = new Set();
+const mouse = { x: window.innerWidth / 2, y: window.innerHeight / 2, down: false };
+let cameraYaw = Math.PI;
+let cameraPitch = 0.34;
+let aimPoint = new THREE.Vector3(0, 5, 35);
+const raycaster = new THREE.Raycaster();
+
+function showToast(html, seconds = 4.2) {
+  const toast = $('toast');
+  toast.innerHTML = html;
+  toast.classList.remove('hidden');
+  state.toastTimer = seconds;
+}
+function showLocation(name) {
+  const el = $('location-label');
+  el.textContent = name;
+  el.classList.add('show');
+  state.locationTimer = 2.6;
+}
+function questInfo() {
+  switch (state.questStage) {
+    case 0: return { title: 'The First Fetch', text: 'Sail to Sun Oasis, slow down, and fetch water.', target: PLACES.sunOasis, progress: `Water ${Math.round(player.water)}%` };
+    case 1: return { title: 'Return to Camp', text: 'Carry the water back to Wanderer Camp.', target: PLACES.camp, progress: `Water ${Math.round(player.water)}%` };
+    case 2: return { title: 'The Second Oasis', text: 'Fetch more water from Mirage Oasis. Watch the pool closely.', target: PLACES.mirageOasis, progress: 'Something feels wrong' };
+    case 3: return { title: 'It Has Teeth', text: 'Outrun the Oasis Mimic and break it with your catapult.', target: mimic?.pos || PLACES.mirageOasis, progress: mimic ? `Mimic health ${Math.max(0, Math.ceil(mimic.hp))}` : '' };
+    case 4: return { title: 'Real Water', text: 'The mimic is dead. Fetch clean water from the revealed pool.', target: PLACES.mirageOasis, progress: `Water ${Math.round(player.water)}%` };
+    case 5: return { title: 'Bring It Home', text: 'Deliver the final water to Wanderer Camp.', target: PLACES.camp, progress: `Water ${Math.round(player.water)}%` };
+    default: return { title: 'Free Wanderer', text: 'The camp is safe. Roam the dunes, hunt monsters, and chase tornado shortcuts.', target: null, progress: `Score ${state.score}` };
+  }
+}
+function setQuest(stage) {
+  state.questStage = stage;
+  updateHud();
+}
+function gainXp(amount, label = '') {
+  player.xp += amount;
+  state.score += amount * 10;
+  if (label) showToast(`<strong>+${amount} XP</strong> ${label}`, 2.6);
+  if (player.xp >= player.xpNext && state.mode === 'playing') {
+    player.xp -= player.xpNext;
+    player.level++;
+    player.xpNext = Math.round(player.xpNext * 1.45);
+    state.mode = 'levelup';
+    $('level-screen').classList.remove('hidden');
+    audio.level();
+  }
+  updateHud();
+}
+function healPlayer(amount) {
+  player.hp = clamp(player.hp + amount, 0, player.maxHp);
+  spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 2.4, 0)), `+${Math.round(amount)}`, 'heal');
+  updateHud();
+}
+function damagePlayer(amount, sourcePos = null, knock = 0) {
+  if (state.mode !== 'playing' || player.invulnT > 0 || player.hp <= 0) return;
+  player.hp = Math.max(0, player.hp - amount);
+  player.hurtT = 0.32;
+  player.invulnT = 0.55;
+  state.shake = Math.max(state.shake, 0.32);
+  $('damage-flash').style.opacity = '1';
+  setTimeout(() => { $('damage-flash').style.opacity = '0'; }, 120);
+  spawnDamageNumber(player.pos.clone().add(new THREE.Vector3(0, 2.5, 0)), `-${Math.round(amount)}`, 'player');
+  spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1.2, 0)), 16, 0xff5d5d, 3.4, 0.5, -4);
+  if (sourcePos && knock) {
+    const dir = player.pos.clone().sub(sourcePos).setY(0).normalize();
+    player.pos.addScaledVector(dir, knock);
+    player.speed *= 0.72;
+  }
+  audio.hurt();
+  if (player.hp <= 0) die();
+  updateHud();
+}
+function die() {
+  state.mode = 'dead';
+  player.deadT = 0;
+  player.water = 0;
+  $('death-screen').classList.remove('hidden');
+  $('crosshair').classList.add('hidden');
+  audio.roar();
+}
+function respawn() {
+  player.hp = player.maxHp;
+  player.pos.set(0, groundY(0, 61) + 0.12, 61);
+  player.heading = Math.PI;
+  cameraYaw = Math.PI;
+  player.speed = 0;
+  player.vy = 0;
+  player.airborne = false;
+  player.invulnT = 2;
+  if (state.questStage === 1) setQuest(0);
+  if (state.questStage === 5) setQuest(mimic?.dead ? 4 : 2);
+  state.mode = 'playing';
+  $('death-screen').classList.add('hidden');
+  $('crosshair').classList.remove('hidden');
+  showToast('You wake at camp. The sail is patched and ready.', 3.5);
+  updateHud();
+}
+
+function allMonsters() {
+  return [...burrowers, ...raptors, ...(mimic ? [mimic] : [])];
+}
+function damageMonster(monster, amount, hitPos, firePot = false) {
+  if (!monster || monster.dead || monster.state === 'dormant' || monster.state === 'hidden') return;
+  monster.hp -= amount;
+  monster.flashT = 0.16;
+  monster.stunT = Math.max(monster.stunT || 0, firePot ? 1.15 : 0.42);
+  spawnDamageNumber(hitPos.clone().add(new THREE.Vector3(0, 1.2, 0)), `${Math.round(amount)}`);
+  spawnParticles(hitPos, firePot ? 42 : 24, firePot ? 0xff7a36 : 0xffd166, firePot ? 6.5 : 4.5, 0.72, -5);
+  if (monster.type === 'burrower') {
+    const away = monster.pos.clone().sub(player.pos).setY(0).normalize();
+    monster.pos.addScaledVector(away, firePot ? 2.4 : 1.1);
+  }
+  if (monster.type === 'mimic') {
+    monster.speed = Math.max(5.4, monster.speed - (firePot ? 0.55 : 0.22));
+    state.shake = Math.max(state.shake, firePot ? 0.34 : 0.18);
+  }
+  audio.hit();
+  if (monster.hp <= 0) killMonster(monster);
+  updateHud();
+}
+function killMonster(monster) {
+  monster.dead = true;
+  monster.deathT = 0;
+  monster.state = 'dead';
+  state.kills++;
+  spawnParticles(monster.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), monster.type === 'mimic' ? 130 : 55, monster.type === 'mimic' ? 0xff8c42 : 0xffd166, monster.type === 'mimic' ? 9 : 6, 1.05, -4.5);
+  if (monster.bar) monster.bar.style.display = 'none';
+  if (monster.type === 'mimic') {
+    $('mimic-card').classList.add('hidden');
+    showToast('<strong>The Oasis Mimic collapses.</strong> Clean water bubbles up where its mouth was.', 5);
+    audio.roar();
+    if (state.questStage <= 3) setQuest(4);
+  } else {
+    showToast(`<strong>${monster.name} defeated.</strong>`, 2.8);
+  }
+  gainXp(monster.xp, monster.name);
+}
+
+function updateAim() {
+  const ndc = new THREE.Vector2((mouse.x / window.innerWidth) * 2 - 1, -(mouse.y / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const origin = raycaster.ray.origin;
+  const dir = raycaster.ray.direction;
+  let prevT = 0;
+  let found = null;
+  for (let t = 2; t <= 105; t += 2) {
+    const p = origin.clone().addScaledVector(dir, t);
+    if (p.y <= groundY(p.x, p.z) + 0.4) {
+      let lo = prevT, hi = t;
+      for (let i = 0; i < 10; i++) {
+        const mid = (lo + hi) / 2;
+        const mp = origin.clone().addScaledVector(dir, mid);
+        if (mp.y <= groundY(mp.x, mp.z) + 0.4) hi = mid; else lo = mid;
+      }
+      found = origin.clone().addScaledVector(dir, hi);
+      break;
+    }
+    prevT = t;
+  }
+  if (!found) found = origin.clone().addScaledVector(dir, 62);
+  const fromPlayer = found.clone().sub(player.pos).setY(0);
+  const dist = fromPlayer.length();
+  if (dist > 62) found.copy(player.pos).addScaledVector(fromPlayer.normalize(), 62);
+  if (dist < 7 && dist > 0.01) found.copy(player.pos).addScaledVector(fromPlayer.normalize(), 7);
+  found.y = Math.max(found.y, groundY(found.x, found.z) + 0.7);
+  aimPoint.copy(found);
+}
+function fireCatapult(firePot = false) {
+  if (state.mode !== 'playing' || player.reload > 0) return;
+  if (firePot && player.firePots <= 0) { showToast('No fire pots left. Find a red pot in the dunes.', 2.4); return; }
+  if (!firePot && player.stones <= 0) { showToast('No stones left. Sail over a stone pile to reload.', 2.4); return; }
+  updateAim();
+  if (firePot) player.firePots--; else player.stones--;
+  player.reload = firePot ? 0.92 : 0.54;
+  player.fireAnim = 0.32;
+  const start = new THREE.Vector3();
+  player.catapultArm.getWorldPosition(start);
+  start.y += 1.15;
+  const target = aimPoint.clone();
+  const flatDist = Math.hypot(target.x - start.x, target.z - start.z);
+  const flight = clamp(flatDist / (firePot ? 25 : 31), 0.42, 1.65);
+  const gravity = 22;
+  const vel = target.clone().sub(start).divideScalar(flight);
+  vel.y = (target.y - start.y + 0.5 * gravity * flight * flight) / flight;
+  const forward = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
+  vel.addScaledVector(forward, player.speed * 0.22);
+  const meshObj = firePot
+    ? cylinder(0.28, 0.38, 0.58, new THREE.MeshStandardMaterial({ color: 0xb84a39, emissive: 0xff5d1f, emissiveIntensity: 0.65, roughness: 0.65 }), start.x, start.y, start.z, scene, 11)
+    : sphere(0.31, materials.rock, start.x, start.y, start.z, scene, 11, 8);
+  if (firePot) {
+    const flame = cone(0.24, 0.62, new THREE.MeshBasicMaterial({ color: 0xff8c42, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false }), 0, 0.58, 0, meshObj, 9);
+    flame.castShadow = false;
+  }
+  projectiles.push({
+    mesh: meshObj, pos: meshObj.position, vel, hostile: false, firePot,
+    damage: (firePot ? 58 : 34) * player.damageMul, life: 3.2, radius: firePot ? 2.6 : 1.15,
+  });
+  spawnParticles(start, 12, 0xffe2a8, 2.4, 0.42, -2);
+  audio.fire(firePot);
+  updateHud();
+}
+function fireSpike(from, targetPos) {
+  const start = from.clone();
+  const vel = targetPos.clone().add(new THREE.Vector3(0, 1.1, 0)).sub(start).normalize().multiplyScalar(25);
+  vel.y += 2.2;
+  const spike = cone(0.11, 0.82, new THREE.MeshStandardMaterial({ color: 0xd8f3b0, roughness: 0.55 }), start.x, start.y, start.z, scene, 7);
+  spike.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), vel.clone().normalize());
+  projectiles.push({ mesh: spike, pos: spike.position, vel, hostile: true, firePot: false, damage: 9, life: 2.4, radius: 0.75 });
+  audio.noise(0.08, 0.05, 1500);
+}
+function explodeProjectile(projectile, hitPos) {
+  if (projectile.firePot) {
+    spawnParticles(hitPos, 58, 0xff7a36, 7.5, 0.85, -4);
+    spawnParticles(hitPos, 30, 0xffd166, 5, 0.65, -3);
+    state.shake = Math.max(state.shake, 0.22);
+    audio.noise(0.34, 0.2, 360);
+    audio.tone(92, 0.34, 'triangle', 0.2, -35);
+    for (const monster of allMonsters()) {
+      if (monster.dead || monster.state === 'dormant' || monster.state === 'hidden') continue;
+      const center = monster.pos.clone().add(new THREE.Vector3(0, monster.type === 'mimic' ? 2.6 : 1, 0));
+      if (center.distanceTo(hitPos) < projectile.radius + (monster.type === 'mimic' ? 4.6 : 1.2)) {
+        damageMonster(monster, projectile.damage, center, true);
+      }
+    }
+  } else {
+    spawnParticles(hitPos, 18, 0xe8c48a, 3.6, 0.55, -5);
+  }
+}
+function updateProjectiles(dt) {
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const p = projectiles[i];
+    p.life -= dt;
+    p.vel.y -= (p.hostile ? 7 : 22) * dt;
+    p.pos.addScaledVector(p.vel, dt);
+    p.mesh.rotation.x += dt * 7;
+    p.mesh.rotation.z += dt * 5;
+    let remove = p.life <= 0;
+    if (!p.hostile) {
+      for (const monster of allMonsters()) {
+        if (monster.dead || monster.state === 'dormant' || monster.state === 'hidden') continue;
+        const center = monster.pos.clone().add(new THREE.Vector3(0, monster.type === 'mimic' ? 2.7 : monster.type === 'raptor' ? 0 : 1.05, 0));
+        const hitRadius = monster.type === 'mimic' ? 5.4 : monster.type === 'raptor' ? 1.55 : 1.55;
+        if (p.pos.distanceTo(center) < hitRadius) {
+          if (p.firePot) explodeProjectile(p, p.pos.clone());
+          else damageMonster(monster, p.damage, p.pos.clone(), false);
+          remove = true;
+          break;
+        }
+      }
+    } else if (p.pos.distanceTo(player.pos.clone().add(new THREE.Vector3(0, 1.25, 0))) < 1.25) {
+      damagePlayer(p.damage, p.pos, 0.35);
+      remove = true;
+    }
+    if (!remove && p.pos.y <= groundY(p.pos.x, p.pos.z) + 0.18) {
+      explodeProjectile(p, p.pos.clone());
+      remove = true;
+    }
+    if (remove) {
+      scene.remove(p.mesh);
+      p.mesh.traverse?.((obj) => { obj.geometry?.dispose?.(); });
+      projectiles.splice(i, 1);
+    }
+  }
+}
+
+function nearestInteract() {
+  const candidates = [];
+  const campDist = Math.hypot(player.pos.x - PLACES.camp.x, player.pos.z - PLACES.camp.z);
+  if (campDist < 10) candidates.push({ id: 'camp', dist: campDist, label: player.water > 35 ? 'Deliver water' : 'Rest and resupply' });
+  const sunDist = Math.hypot(player.pos.x - PLACES.sunOasis.x, player.pos.z - PLACES.sunOasis.z);
+  if (sunDist < 11) candidates.push({ id: 'sunOasis', dist: sunDist, label: player.speed > 8 ? 'Slow down to fetch water' : 'Fetch water' });
+  const mirageDist = Math.hypot(player.pos.x - PLACES.mirageOasis.x, player.pos.z - PLACES.mirageOasis.z);
+  if (mirageDist < 11.5 && (!mimic || mimic.state === 'dormant' || mimic.dead)) {
+    candidates.push({ id: 'mirageOasis', dist: mirageDist, label: mimic?.dead ? (player.speed > 8 ? 'Slow down to fetch water' : 'Fetch clean water') : (player.speed > 8 ? 'Slow down to fetch water' : 'Fetch water') });
+  }
+  return candidates.sort((a, b) => a.dist - b.dist)[0] || null;
+}
+function triggerMimic() {
+  if (!mimic || mimic.state !== 'dormant') return;
+  mimic.state = 'erupting';
+  mimic.stateT = 0;
+  mimic.revealed = true;
+  mimic.group.visible = true;
+  $('mimic-card').classList.remove('hidden');
+  showToast('<strong>The oasis has teeth.</strong> Sail. Dodge. Catapult it.', 5);
+  showLocation('Oasis Mimic');
+  spawnParticles(mimic.home.clone().add(new THREE.Vector3(0, 1, 0)), 150, 0xe8c48a, 10, 1.15, -5, 1.1);
+  spawnParticles(mimic.home.clone().add(new THREE.Vector3(0, 2, 0)), 70, 0x5ee7ff, 7, 0.9, -7, 1);
+  state.shake = 0.75;
+  audio.roar();
+  audio.splash();
+  if (state.questStage <= 2) setQuest(3);
+  updateHud();
+}
+function interact() {
+  const target = nearestInteract();
+  if (!target) return;
+  if (target.id === 'camp') {
+    if (player.water > 35) {
+      const delivered = Math.round(player.water);
+      player.water = 0;
+      player.stones = Math.max(player.stones, 18);
+      player.firePots = Math.max(player.firePots, 3);
+      healPlayer(28);
+      audio.splash();
+      audio.quest();
+      if (state.questStage === 1) {
+        setQuest(2);
+        showToast(`<strong>Water delivered.</strong> The camp needs one more run, from Mirage Oasis.`, 5);
+        gainXp(55, 'First delivery');
+      } else if (state.questStage === 5) {
+        state.questComplete = true;
+        setQuest(6);
+        $('complete-stats').textContent = `Score ${state.score} · Monsters defeated ${state.kills} · Level ${player.level}`;
+        $('complete-screen').classList.remove('hidden');
+        state.mode = 'complete';
+        $('crosshair').classList.add('hidden');
+        gainXp(90, 'Final delivery');
+      } else {
+        showToast(`Delivered ${delivered}% water. Supplies restored.`, 3.5);
+        gainXp(25, 'Water delivered');
+      }
+    } else {
+      healPlayer(35);
+      player.stones = Math.max(player.stones, 16);
+      player.firePots = Math.max(player.firePots, 3);
+      showToast('You rest, patch the sail, and resupply the catapult.', 3.5);
+      audio.quest();
+    }
+  }
+  if (target.id === 'sunOasis') {
+    if (player.speed > 8) { showToast('Too fast. Brake with S, then press E at the water edge.', 3); return; }
+    player.water = 100;
+    healPlayer(18);
+    spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 55, 0x5ee7ff, 4.5, 0.85, -6, 1);
+    audio.splash();
+    if (state.questStage === 0) setQuest(1);
+    showToast('<strong>Water skins full.</strong> Return to Wanderer Camp.', 4);
+  }
+  if (target.id === 'mirageOasis') {
+    if (!mimic?.dead) { triggerMimic(); return; }
+    if (player.speed > 8) { showToast('Too fast. Brake with S, then press E at the water edge.', 3); return; }
+    player.water = 100;
+    healPlayer(22);
+    spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 65, 0x5ee7ff, 5, 0.9, -6, 1);
+    audio.splash();
+    if (state.questStage === 4) setQuest(5);
+    showToast('<strong>Clean water secured.</strong> Bring it home.', 4);
+  }
+  updateHud();
+}
+
+function updateHud() {
+  $('health-fill').style.width = `${clamp(player.hp / player.maxHp * 100, 0, 100)}%`;
+  $('health-text').textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
+  $('water-fill').style.width = `${clamp(player.water, 0, 100)}%`;
+  $('water-text').textContent = `${Math.round(player.water)}%`;
+  $('xp-fill').style.width = `${clamp(player.xp / player.xpNext * 100, 0, 100)}%`;
+  $('player-level').textContent = `Level ${player.level} · ${player.xp} XP`;
+  $('score').textContent = state.score;
+  $('stone-count').textContent = player.stones;
+  $('fire-count').textContent = player.firePots;
+  const quest = questInfo();
+  $('quest-title').textContent = quest.title;
+  $('quest-text').textContent = quest.text;
+  $('quest-progress').textContent = quest.progress || '';
+  if (mimic && mimic.revealed && !mimic.dead) {
+    $('mimic-card').classList.remove('hidden');
+    $('mimic-fill').style.width = `${clamp(mimic.hp / mimic.maxHp * 100, 0, 100)}%`;
+  }
+}
+const compassMarks = [];
+function buildCompass() {
+  const track = $('compass-track');
+  for (const [label, bearing] of [['N', 0], ['E', 90], ['S', 180], ['W', 270]]) {
+    const el = document.createElement('div');
+    el.className = 'compass-mark';
+    el.textContent = label;
+    track.appendChild(el);
+    compassMarks.push({ el, bearing });
+  }
+  const objective = document.createElement('div');
+  objective.className = 'compass-mark objective';
+  objective.textContent = '◆';
+  track.appendChild(objective);
+  compassMarks.push({ el: objective, objective: true });
+}
+function updateCompass() {
+  const forward = new THREE.Vector3(Math.sin(cameraYaw), 0, Math.cos(cameraYaw));
+  const headingDeg = Math.atan2(forward.x, -forward.z) * 180 / Math.PI;
+  const quest = questInfo();
+  for (const mark of compassMarks) {
+    let bearing = mark.bearing;
+    if (mark.objective) {
+      if (!quest.target) { mark.el.style.display = 'none'; continue; }
+      bearing = Math.atan2(quest.target.x - player.pos.x, -(quest.target.z - player.pos.z)) * 180 / Math.PI;
+    }
+    const offset = ((bearing - headingDeg + 540) % 360) - 180;
+    if (Math.abs(offset) > 68) { mark.el.style.display = 'none'; continue; }
+    mark.el.style.display = 'block';
+    mark.el.style.left = `${50 + offset / 1.55}%`;
+  }
+}
+function drawMinimap() {
+  const canvas = $('minimap');
+  const ctx = canvas.getContext('2d');
+  const size = canvas.width;
+  const center = size / 2;
+  const scale = center / (WORLD_RADIUS + 8);
+  ctx.clearRect(0, 0, size, size);
+  const grad = ctx.createRadialGradient(center, center, 8, center, center, center);
+  grad.addColorStop(0, 'rgba(240,196,124,0.92)');
+  grad.addColorStop(0.72, 'rgba(217,164,95,0.9)');
+  grad.addColorStop(1, 'rgba(166,103,52,0.94)');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.arc(center, center, center - 3, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,240,200,0.35)';
+  for (const r of [34, 68, 102]) { ctx.beginPath(); ctx.arc(center, center, r * scale, 0, Math.PI * 2); ctx.stroke(); }
+  const toMap = (x, z) => [center + x * scale, center + z * scale];
+  for (const place of Object.values(PLACES)) {
+    const [x, y] = toMap(place.x, place.z);
+    ctx.fillStyle = place.color;
+    ctx.strokeStyle = 'rgba(70,38,8,0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(x, y, place.name.includes('Oasis') ? 6 : 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  for (const tornado of tornadoes) {
+    const [x, y] = toMap(tornado.pos.x, tornado.pos.z);
+    ctx.strokeStyle = '#fff3cf'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 6, state.time * 4, state.time * 4 + 4.4); ctx.stroke();
+  }
+  for (const monster of allMonsters()) {
+    if (monster.dead || monster.state === 'dormant' || monster.state === 'hidden') continue;
+    const [x, y] = toMap(monster.pos.x, monster.pos.z);
+    ctx.fillStyle = monster.type === 'mimic' ? '#ff416c' : '#e8453c';
+    ctx.beginPath(); ctx.arc(x, y, monster.type === 'mimic' ? 7 : 4, 0, Math.PI * 2); ctx.fill();
+  }
+  const quest = questInfo();
+  if (quest.target) {
+    const [x, y] = toMap(quest.target.x, quest.target.z);
+    const pulse = 8 + Math.sin(state.time * 5) * 2.5;
+    ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(x, y, pulse, 0, Math.PI * 2); ctx.stroke();
+  }
+  const [px, py] = toMap(player.pos.x, player.pos.z);
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(Math.atan2(Math.sin(player.heading), -Math.cos(player.heading)));
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#5b3410'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(6, 7); ctx.lineTo(0, 3.5); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(70,38,8,0.88)';
+  ctx.font = '900 13px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('N', center, 18);
+}
+function updateEnemyBars() {
+  for (const monster of allMonsters()) {
+    if (!monster.bar) continue;
+    const active = !monster.dead && monster.state !== 'dormant' && monster.state !== 'hidden';
+    const dist = monster.pos.distanceTo(player.pos);
+    if (!active || dist > 58) { monster.bar.style.display = 'none'; continue; }
+    const projected = monster.pos.clone().add(new THREE.Vector3(0, monster.type === 'raptor' ? 1.4 : 3.1, 0)).project(camera);
+    if (projected.z > 1 || projected.x < -1.05 || projected.x > 1.05 || projected.y < -1.05 || projected.y > 1.05) {
+      monster.bar.style.display = 'none'; continue;
+    }
+    monster.bar.style.display = 'block';
+    monster.bar.style.left = `${(projected.x * 0.5 + 0.5) * window.innerWidth}px`;
+    monster.bar.style.top = `${(-projected.y * 0.5 + 0.5) * window.innerHeight}px`;
+    monster.barFill.style.width = `${clamp(monster.hp / monster.maxHp * 100, 0, 100)}%`;
+  }
+}
+
+let sprayAccumulator = 0;
+function updatePlayer(dt) {
+  player.reload = Math.max(0, player.reload - dt);
+  player.dashCd = Math.max(0, player.dashCd - dt);
+  player.dashT = Math.max(0, player.dashT - dt);
+  player.invulnT = Math.max(0, player.invulnT - dt);
+  player.hurtT = Math.max(0, player.hurtT - dt);
+  player.crashCd = Math.max(0, player.crashCd - dt);
+  player.fireAnim = Math.max(0, player.fireAnim - dt);
+
+  const steerInput = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (keys.has('KeyD') || keys.has('ArrowRight') ? -1 : 0);
+  player.steer = lerp(player.steer, steerInput, 1 - Math.pow(0.0001, dt));
+  const speedFactor = clamp(Math.abs(player.speed) / 13, 0.28, 1.18);
+  player.heading += player.steer * (player.airborne ? 0.52 : 1.18) * speedFactor * dt * (player.speed < -0.5 ? -1 : 1);
+  const forward = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
+  const windDir = new THREE.Vector3(Math.sin(state.windAngle), 0, Math.cos(state.windAngle));
+  const windAlignment = forward.dot(windDir);
+  const aheadH = groundY(player.pos.x + forward.x * 4.2, player.pos.z + forward.z * 4.2);
+  const behindH = groundY(player.pos.x - forward.x * 4.2, player.pos.z - forward.z * 4.2);
+  const slope = (aheadH - behindH) / 8.4;
+  let accel = 0;
+  if (!player.airborne) {
+    accel += Math.max(0, windAlignment) * (2.1 + state.gust * 2.6) * player.sailMul;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) accel += (7.8 + Math.max(0, windAlignment) * 3.2) * player.sailMul;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) accel -= player.speed > 0.5 ? 13.5 : 3.2;
+    accel -= slope * 17.5;
+    accel -= player.speed * 0.145 + Math.sign(player.speed) * 0.28;
+    if (player.dashT > 0) accel += 25 * player.sailMul;
+  } else {
+    accel += Math.max(0, windAlignment) * 1.1;
+    accel -= player.speed * 0.018;
+  }
+  player.speed = clamp(player.speed + accel * dt, -4.5, 31 * player.sailMul);
+  if (!keys.has('KeyW') && Math.abs(player.speed) < 0.22 && Math.abs(slope) < 0.08) player.speed = 0;
+
+  const prevGround = groundY(player.pos.x, player.pos.z) + 0.12;
+  player.pos.addScaledVector(forward, player.speed * dt);
+  const radius = Math.hypot(player.pos.x, player.pos.z);
+  if (radius > WORLD_RADIUS) {
+    const inward = player.pos.clone().setY(0).normalize().multiplyScalar(-1);
+    player.pos.x = player.pos.x / radius * WORLD_RADIUS;
+    player.pos.z = player.pos.z / radius * WORLD_RADIUS;
+    player.heading = angleLerp(player.heading, Math.atan2(inward.x, inward.z), 0.55);
+    player.speed *= 0.72;
+    if (state.time % 4 < dt) showToast('The rim dunes push you back into the crossing.', 2.4);
+  }
+
+  if (!player.airborne && player.pos.y < groundY(player.pos.x, player.pos.z) + 2.1) {
+    for (const collider of colliders) {
+      const dx = player.pos.x - collider.x;
+      const dz = player.pos.z - collider.z;
+      const dist = Math.hypot(dx, dz);
+      const minDist = collider.r + 0.78;
+      if (dist > 0.001 && dist < minDist) {
+        player.pos.x = collider.x + dx / dist * minDist;
+        player.pos.z = collider.z + dz / dist * minDist;
+        if (Math.abs(player.speed) > 9 && player.crashCd <= 0) {
+          damagePlayer(clamp(Math.abs(player.speed) * 0.48, 5, 15), new THREE.Vector3(collider.x, player.pos.y, collider.z), 0.25);
+          showToast(`You clipped a ${collider.label}.`, 2.2);
+          player.crashCd = 1;
+        }
+        player.speed *= 0.42;
+        player.heading += (dx * forward.z - dz * forward.x > 0 ? -0.22 : 0.22);
+        spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 24, 0xe8c48a, 4.5, 0.6, -5);
+      }
+    }
+  }
+
+  const ground = groundY(player.pos.x, player.pos.z) + 0.12;
+  if (!player.airborne) {
+    const groundVel = dt > 0 ? (ground - prevGround) / dt : 0;
+    if (player.speed > 13 && groundVel < -7.2) {
+      player.airborne = true;
+      player.airTime = 0;
+      player.vy = clamp(groundVel * 0.28 + 3.4, 1.2, 7.5);
+      showToast('<strong>Airborne.</strong> Land clean to keep your speed.', 1.8);
+      spawnParticles(player.pos.clone(), 28, 0xffe2a8, 4, 0.65, -3);
+    } else {
+      player.pos.y = ground;
+      player.vy = groundVel;
+    }
+  }
+  if (player.airborne) {
+    player.airTime += dt;
+    player.vy -= 24 * dt;
+    player.pos.y += player.vy * dt;
+    if (player.pos.y <= ground) {
+      const impact = -player.vy;
+      player.pos.y = ground;
+      player.airborne = false;
+      spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 0.25, 0)), clamp(impact * 3, 18, 58), 0xe8c48a, clamp(impact * 0.55, 3, 8), 0.75, -5, 0.55);
+      state.shake = Math.max(state.shake, clamp(impact * 0.018, 0.08, 0.34));
+      if (impact > 15) damagePlayer((impact - 15) * 0.8, null, 0);
+      if (impact > 11) player.speed *= 0.82;
+      else if (player.airTime > 0.55) {
+        state.score += 35;
+        showToast('<strong>Clean landing</strong> +35', 1.7);
+      }
+      player.vy = 0;
+      player.airTime = 0;
+    }
+  }
+
+  if (!player.airborne && Math.abs(player.speed) > 4) {
+    sprayAccumulator += dt * Math.abs(player.speed) * 1.35;
+    while (sprayAccumulator > 1) {
+      sprayAccumulator -= 1;
+      const back = player.pos.clone().addScaledVector(forward, -2.05);
+      back.y = groundY(back.x, back.z) + 0.28;
+      spawnParticles(back, 2, 0xf0c47c, 2.2 + Math.abs(player.speed) * 0.08, 0.58, -4.5, 0.42);
+    }
+  }
+
+  player.root.position.copy(player.pos);
+  player.root.rotation.y = player.heading;
+  const terrainPitch = player.airborne ? clamp(-player.vy * 0.018, -0.28, 0.34) : clamp(Math.atan(slope) * 0.72, -0.42, 0.42);
+  player.tilt.rotation.z = lerp(player.tilt.rotation.z, -player.steer * clamp(Math.abs(player.speed) / 18, 0.25, 1) * 0.52, 1 - Math.pow(0.0005, dt));
+  player.tilt.rotation.x = lerp(player.tilt.rotation.x, terrainPitch + (player.hurtT > 0 ? Math.sin(state.time * 42) * 0.05 : 0), 1 - Math.pow(0.001, dt));
+  player.sail.rotation.y = Math.sin(state.time * (3.2 + state.gust * 3)) * (0.045 + state.gust * 0.05);
+  player.sail.scale.x = 1 + Math.sin(state.time * 5.1) * 0.025;
+  player.scarf.rotation.x = 0.55 + Math.sin(state.time * 6.2) * 0.16 + clamp(player.speed * 0.012, 0, 0.3);
+  player.scarf.rotation.y = Math.sin(state.time * 4.4) * 0.22;
+  player.armL.rotation.x = -0.55 + Math.sin(state.time * 2.2) * 0.08 - player.steer * 0.18;
+  player.armR.rotation.x = -0.78 + Math.cos(state.time * 2.1) * 0.07 + player.steer * 0.14;
+  player.legL.rotation.x = -0.28 + player.steer * 0.16;
+  player.legR.rotation.x = 0.34 - player.steer * 0.16;
+
+  updateAim();
+  const aimLocal = Math.atan2(aimPoint.x - player.pos.x, aimPoint.z - player.pos.z) - player.heading;
+  player.catapult.rotation.y = angleLerp(player.catapult.rotation.y, aimLocal, 1 - Math.pow(0.0001, dt));
+  const armTarget = player.fireAnim > 0 ? -0.72 + (0.32 - player.fireAnim) * 4.2 : 0.72;
+  player.catapultArm.rotation.x = lerp(player.catapultArm.rotation.x, armTarget, 1 - Math.pow(0.000001, dt));
+  player.loadedStone.visible = player.reload <= 0.08 && player.stones > 0;
+
+  cameraYaw = angleLerp(cameraYaw, player.heading, 1 - Math.pow(0.018, dt));
+  const camForward = new THREE.Vector3(Math.sin(cameraYaw), 0, Math.cos(cameraYaw));
+  const camDist = 11.2 + Math.abs(player.speed) * 0.075;
+  const desiredCam = player.pos.clone().addScaledVector(camForward, -camDist);
+  desiredCam.y = player.pos.y + 5.25 + Math.abs(player.speed) * 0.03;
+  desiredCam.y = Math.max(desiredCam.y, groundY(desiredCam.x, desiredCam.z) + 2.1);
+  camera.position.lerp(desiredCam, 1 - Math.pow(0.00008, dt));
+  if (state.shake > 0) {
+    camera.position.x += rand(-state.shake, state.shake) * 0.22;
+    camera.position.y += rand(-state.shake, state.shake) * 0.16;
+    state.shake = Math.max(0, state.shake - dt * 1.8);
+  }
+  const look = player.pos.clone().addScaledVector(forward, 6.4).add(new THREE.Vector3(0, 2.0, 0));
+  camera.lookAt(look);
+
+  $('speed-value').textContent = Math.round(Math.abs(player.speed) * 3.6);
+  const windNames = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  const windDeg = (Math.atan2(Math.sin(state.windAngle), -Math.cos(state.windAngle)) * 180 / Math.PI + 360) % 360;
+  $('wind-label').textContent = `Wind ${windNames[Math.round(windDeg / 45) % 8]} · ${state.gust > 0.62 ? 'gusting' : state.gust > 0.32 ? 'steady' : 'soft'}`;
+  $('air-label').textContent = player.airborne ? `Airborne ${player.airTime.toFixed(1)}s` : player.dashCd <= 0 ? 'Gust dash ready' : 'On the sand';
+
+  const interactTarget = nearestInteract();
+  if (interactTarget) {
+    $('interact-prompt').classList.remove('hidden');
+    $('interact-text').textContent = interactTarget.label;
+  } else $('interact-prompt').classList.add('hidden');
+
+  if (mimic?.state === 'dormant' && Math.hypot(player.pos.x - PLACES.mirageOasis.x, player.pos.z - PLACES.mirageOasis.z) < 8.6 && Math.abs(player.speed) < 6.5) {
+    triggerMimic();
+  }
+  for (const place of Object.values(PLACES)) {
+    if (!state.discovered.has(place.name) && Math.hypot(player.pos.x - place.x, player.pos.z - place.z) < place.r + 5) {
+      state.discovered.add(place.name);
+      showLocation(place.name);
+      if (place.name === 'Mirage Oasis' && mimic?.state === 'dormant') showToast('The water is perfectly still. No birds. No ripples from fish.', 4);
+    }
+  }
+}
+
+function updateBurrowers(dt) {
+  for (const enemy of burrowers) {
+    enemy.flashT = Math.max(0, enemy.flashT - dt);
+    enemy.stunT = Math.max(0, enemy.stunT - dt);
+    enemy.attackCd = Math.max(0, enemy.attackCd - dt);
+    const dist = enemy.pos.distanceTo(player.pos);
+    const scalePulse = enemy.flashT > 0 ? 1.12 : 1;
+    enemy.group.scale.setScalar(scalePulse);
+    if (enemy.dead) {
+      enemy.deathT += dt;
+      enemy.group.rotation.z = Math.min(Math.PI / 2, enemy.deathT * 2.4);
+      enemy.pos.y -= dt * 0.55;
+      if (enemy.deathT > 2.4) enemy.group.visible = false;
+      continue;
+    }
+    if (enemy.state === 'dormant') {
+      enemy.stateT -= dt;
+      enemy.mound.scale.y = 1 + Math.sin(state.time * 2.4 + enemy.home.x) * 0.08;
+      const shouldWake = state.mode === 'playing' && dist < 18 && (dist < 10.5 || enemy.stateT <= 0 && Math.random() < dt * 0.55);
+      if (shouldWake) {
+        enemy.state = 'emerging';
+        enemy.stateT = 0;
+        enemy.mound.visible = false;
+        spawnParticles(enemy.home.clone().add(new THREE.Vector3(0, 0.6, 0)), 70, 0xe8c48a, 7, 0.9, -5, 1);
+        showToast('<strong>Something bursts from the sand.</strong>', 2.6);
+        audio.roar();
+      }
+      continue;
+    }
+    if (enemy.state === 'emerging') {
+      enemy.stateT += dt;
+      const ground = groundY(enemy.pos.x, enemy.pos.z);
+      enemy.pos.y = lerp(ground - 2.6, ground + 0.05, smoothstep(0, 0.72, enemy.stateT));
+      if (enemy.stateT >= 0.72) enemy.state = 'chase';
+      continue;
+    }
+    if (dist > 62 && enemy.state !== 'retreat') enemy.state = 'retreat';
+    if (enemy.state === 'retreat') {
+      enemy.pos.y -= dt * 2.4;
+      if (enemy.pos.y < groundY(enemy.pos.x, enemy.pos.z) - 2.6) {
+        enemy.state = 'dormant';
+        enemy.stateT = rand(5, 11);
+        enemy.hp = Math.min(enemy.maxHp, enemy.hp + 28);
+        enemy.pos.copy(enemy.home).y -= 2.6;
+        enemy.mound.visible = true;
+      }
+      continue;
+    }
+    const target = player.pos.clone().add(new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading)).multiplyScalar(clamp(player.speed * 0.32, 0, 7)));
+    const desiredHeading = Math.atan2(target.x - enemy.pos.x, target.z - enemy.pos.z);
+    enemy.heading = angleLerp(enemy.heading, desiredHeading, 1 - Math.pow(0.01, dt));
+    const speed = enemy.speed * (enemy.stunT > 0 ? 0.28 : 1);
+    if (enemy.state === 'leap') {
+      enemy.leapT += dt;
+      enemy.vy -= 24 * dt;
+      enemy.pos.y += enemy.vy * dt;
+      enemy.pos.x += Math.sin(enemy.heading) * speed * 1.45 * dt;
+      enemy.pos.z += Math.cos(enemy.heading) * speed * 1.45 * dt;
+      if (enemy.pos.y <= groundY(enemy.pos.x, enemy.pos.z) + 0.05) {
+        enemy.pos.y = groundY(enemy.pos.x, enemy.pos.z) + 0.05;
+        enemy.state = 'chase';
+        enemy.attackCd = 1.15;
+        spawnParticles(enemy.pos.clone().add(new THREE.Vector3(0, 0.4, 0)), 34, 0xe8c48a, 5, 0.65, -5);
+        if (dist < 3.6) damagePlayer(enemy.damage, enemy.pos, 1.1);
+      }
+    } else {
+      enemy.pos.x += Math.sin(enemy.heading) * speed * dt;
+      enemy.pos.z += Math.cos(enemy.heading) * speed * dt;
+      enemy.pos.y = groundY(enemy.pos.x, enemy.pos.z) + 0.05 + Math.abs(Math.sin(state.time * 7 + enemy.home.x)) * 0.14;
+      if (dist < 10.5 && dist > 3.2 && enemy.attackCd <= 0 && Math.random() < dt * 0.8) {
+        enemy.state = 'leap';
+        enemy.leapT = 0;
+        enemy.vy = 7.4;
+        audio.roar();
+      } else if (dist < 3.1 && enemy.attackCd <= 0) {
+        enemy.attackCd = 1.25;
+        damagePlayer(enemy.damage, enemy.pos, 0.9);
+      }
+    }
+    enemy.group.rotation.y = enemy.heading;
+    enemy.segments.forEach((seg, i) => { seg.position.y = 0.75 + Math.sin(state.time * 8 - i * 0.85 + enemy.home.x) * 0.13; });
+  }
+}
+function spawnRaptor() {
+  const raptor = raptors.find((r) => r.state === 'hidden' && !r.dead);
+  if (!raptor) return;
+  raptor.state = 'circle';
+  raptor.stateT = 0;
+  raptor.center.copy(player.pos);
+  raptor.angle = rand(0, Math.PI * 2);
+  raptor.group.visible = true;
+  raptor.hp = raptor.maxHp;
+  showToast('<strong>A shadow crosses the sail.</strong> Dune raptor incoming.', 3.2);
+  audio.roar();
+}
+function updateRaptors(dt) {
+  for (const raptor of raptors) {
+    raptor.flashT = Math.max(0, raptor.flashT - dt);
+    raptor.stunT = Math.max(0, raptor.stunT - dt);
+    raptor.attackCd = Math.max(0, raptor.attackCd - dt);
+    if (raptor.dead) {
+      raptor.deathT += dt;
+      raptor.pos.y -= dt * 7;
+      raptor.group.rotation.z += dt * 4;
+      if (raptor.pos.y < groundY(raptor.pos.x, raptor.pos.z) + 0.5 || raptor.deathT > 3) raptor.group.visible = false;
+      continue;
+    }
+    if (raptor.state === 'hidden') continue;
+    raptor.stateT += dt;
+    const flap = Math.sin(state.time * (raptor.state === 'dive' ? 3 : 9)) * (raptor.state === 'dive' ? 0.12 : 0.62);
+    raptor.wings.forEach(({ wing, side }) => { wing.rotation.z = side * flap; });
+    raptor.group.scale.setScalar(raptor.flashT > 0 ? 1.12 : 1);
+    if (raptor.stunT > 0) {
+      raptor.pos.y -= dt * 3.2;
+      raptor.group.rotation.z = Math.sin(state.time * 9) * 0.35;
+      continue;
+    }
+    raptor.group.rotation.z = 0;
+    if (raptor.state === 'circle') {
+      raptor.center.lerp(player.pos, 1 - Math.pow(0.08, dt));
+      raptor.angle += dt * 0.72;
+      const target = new THREE.Vector3(raptor.center.x + Math.cos(raptor.angle) * 24, player.pos.y + 17, raptor.center.z + Math.sin(raptor.angle) * 24);
+      raptor.pos.lerp(target, 1 - Math.pow(0.001, dt));
+      raptor.group.rotation.y = Math.atan2(-Math.sin(raptor.angle), Math.cos(raptor.angle)) + Math.PI / 2;
+      if (raptor.stateT > 3.4 && raptor.attackCd <= 0) {
+        raptor.state = 'dive';
+        raptor.stateT = 0;
+        raptor.diveTarget = player.pos.clone().add(new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading)).multiplyScalar(player.speed * 0.55));
+        audio.roar();
+      }
+    } else if (raptor.state === 'dive') {
+      const target = raptor.diveTarget.clone().add(new THREE.Vector3(0, 1.25, 0));
+      const dir = target.clone().sub(raptor.pos);
+      const dist = dir.length();
+      raptor.pos.addScaledVector(dir.normalize(), dt * 31);
+      raptor.group.rotation.y = Math.atan2(dir.x, dir.z);
+      raptor.group.rotation.x = 0.48;
+      if (dist < 2.2 || raptor.stateT > 1.65) {
+        if (raptor.pos.distanceTo(player.pos.clone().add(new THREE.Vector3(0, 1.2, 0))) < 3.2) damagePlayer(raptor.damage, raptor.pos, 0.7);
+        raptor.state = 'climb';
+        raptor.stateT = 0;
+        raptor.attackCd = 2.6;
+      }
+    } else if (raptor.state === 'climb') {
+      raptor.group.rotation.x = -0.32;
+      raptor.pos.y += dt * 13;
+      raptor.pos.x += Math.sin(raptor.group.rotation.y) * dt * 15;
+      raptor.pos.z += Math.cos(raptor.group.rotation.y) * dt * 15;
+      if (raptor.stateT > 1.7) {
+        raptor.state = 'circle';
+        raptor.stateT = 0;
+        raptor.group.rotation.x = 0;
+        if (Math.random() < 0.28) {
+          raptor.state = 'hidden';
+          raptor.group.visible = false;
+          raptor.bar.style.display = 'none';
+        }
+      }
+    }
+  }
+}
+function updateMimic(dt) {
+  if (!mimic) return;
+  mimic.flashT = Math.max(0, mimic.flashT - dt);
+  mimic.stunT = Math.max(0, mimic.stunT - dt);
+  mimic.attackCd = Math.max(0, mimic.attackCd - dt);
+  mimic.lungeT = Math.max(0, mimic.lungeT - dt);
+  if (mimic.dead) {
+    mimic.deathT += dt;
+    mimic.pos.y -= dt * 1.15;
+    mimic.group.rotation.z = Math.sin(mimic.deathT * 2) * 0.06;
+    if (mimic.deathT > 3.2) mimic.group.visible = false;
+    return;
+  }
+  if (mimic.state === 'dormant') return;
+  mimic.stateT += dt;
+  const ground = groundY(mimic.pos.x, mimic.pos.z);
+  if (mimic.state === 'erupting') {
+    mimic.pos.y = lerp(mimic.home.y - 3.4, ground + 0.15, smoothstep(0, 1.15, mimic.stateT));
+    if (Math.random() < dt * 24) spawnParticles(mimic.pos.clone().add(new THREE.Vector3(rand(-4, 4), 1, rand(-4, 4))), 8, 0xe8c48a, 5, 0.7, -5);
+    if (mimic.stateT >= 1.15) mimic.state = 'chase';
+  } else if (mimic.state === 'chase') {
+    const dist = mimic.pos.distanceTo(player.pos);
+    const target = player.pos.clone().add(new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading)).multiplyScalar(clamp(player.speed * 0.28, 0, 6)));
+    const desired = Math.atan2(target.x - mimic.pos.x, target.z - mimic.pos.z);
+    mimic.heading = angleLerp(mimic.heading, desired, 1 - Math.pow(0.025, dt));
+    let speed = mimic.speed * (mimic.stunT > 0 ? 0.32 : 1);
+    if (mimic.lungeT > 0) speed *= 1.72;
+    mimic.pos.x += Math.sin(mimic.heading) * speed * dt;
+    mimic.pos.z += Math.cos(mimic.heading) * speed * dt;
+    mimic.pos.y = groundY(mimic.pos.x, mimic.pos.z) + 0.12 + Math.abs(Math.sin(state.time * 4.6)) * 0.34;
+    if (dist > 10 && dist < 19 && mimic.attackCd <= 0 && Math.random() < dt * 0.65) {
+      mimic.lungeT = 0.72;
+      mimic.attackCd = 2.7;
+      audio.roar();
+      showToast('<strong>The mimic lunges.</strong> Dash sideways.', 2.2);
+    }
+    if (dist < 6.8 && mimic.attackCd <= 0.4) {
+      mimic.attackCd = 1.65;
+      damagePlayer(mimic.damage, mimic.pos, 2.1);
+      spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 42, 0xe8c48a, 6, 0.75, -5);
+    }
+    if (Math.random() < dt * 18) {
+      const back = mimic.pos.clone().add(new THREE.Vector3(rand(-4, 4), 0.5, rand(-4, 4)));
+      spawnParticles(back, 5, 0xe8c48a, 4, 0.65, -4);
+    }
+  }
+  mimic.group.rotation.y = mimic.heading;
+  mimic.group.scale.setScalar(mimic.flashT > 0 ? 1.045 : 1);
+  const chomp = 0.5 + Math.sin(state.time * (mimic.lungeT > 0 ? 13 : 6.5)) * 0.5;
+  mimic.mouth.scale.y = 0.82 + chomp * 0.42;
+  mimic.tongue.position.z = 0.5 + chomp * 0.85;
+  mimic.tongue.scale.z = 1.1 + chomp * 0.45;
+  mimic.teeth.forEach((tooth, i) => { tooth.position.y = 2.82 + chomp * 0.48 + Math.sin(state.time * 7 + i) * 0.05; });
+  mimic.eyes.forEach(({ pupil, side }) => {
+    const local = player.pos.clone().sub(mimic.pos);
+    pupil.position.x = side * 3.05 + clamp(local.x * 0.012, -0.22, 0.22);
+    pupil.position.y = 5.62 + clamp((player.pos.y - mimic.pos.y) * 0.01, -0.16, 0.22);
+  });
+  updateHud();
+}
+function updateTornadoes(dt) {
+  for (const tornado of tornadoes) {
+    tornado.throwCd = Math.max(0, tornado.throwCd - dt);
+    tornado.angle += tornado.turn * dt + Math.sin(state.time * 0.23 + tornado.pos.x) * dt * 0.08;
+    tornado.pos.x += Math.sin(tornado.angle) * tornado.speed * dt;
+    tornado.pos.z += Math.cos(tornado.angle) * tornado.speed * dt;
+    const radius = Math.hypot(tornado.pos.x, tornado.pos.z);
+    if (radius > WORLD_RADIUS - 8) tornado.angle = Math.atan2(-tornado.pos.x, -tornado.pos.z) + rand(-0.5, 0.5);
+    tornado.pos.y = groundY(tornado.pos.x, tornado.pos.z);
+    tornado.group.rotation.y += dt * 5.5;
+    tornado.rings.forEach((ring, i) => {
+      ring.rotation.z += dt * (2.4 + i * 0.35);
+      ring.position.x = Math.sin(state.time * 2.2 + i) * 0.22;
+      ring.position.z = Math.cos(state.time * 1.9 + i) * 0.22;
+    });
+    const toCenter = tornado.pos.clone().sub(player.pos).setY(0);
+    const dist = toCenter.length();
+    if (state.mode === 'playing' && dist < 20 && dist > 0.1) {
+      const inward = toCenter.clone().normalize();
+      const tangent = new THREE.Vector3(-inward.z, 0, inward.x);
+      const pull = (1 - dist / 20) * 15;
+      player.pos.addScaledVector(inward, pull * dt * 0.42);
+      player.pos.addScaledVector(tangent, pull * dt * 0.72);
+      player.heading += dt * (1 - dist / 20) * 1.15;
+      player.speed += dt * (1 - dist / 20) * 7;
+      if (Math.random() < dt * 20) spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 0.7, 0)), 5, 0xffe2a8, 4, 0.55, 1.5, 1);
+      if (dist < 4.6 && tornado.throwCd <= 0) {
+        tornado.throwCd = 4;
+        player.airborne = true;
+        player.airTime = 0;
+        player.vy = 13.5;
+        player.speed = Math.max(player.speed, 24);
+        player.heading += rand(-0.55, 0.55);
+        state.score += 60;
+        showToast('<strong>Tornado shortcut.</strong> +60', 2.4);
+        audio.roar();
+        spawnParticles(player.pos.clone(), 70, 0xffe2a8, 8, 0.9, 1.5, 1.2);
+      }
+    }
+  }
+}
+function updateCacti(dt) {
+  for (const cactus of cacti) {
+    cactus.cooldown -= dt;
+    const dist = Math.hypot(player.pos.x - cactus.x, player.pos.z - cactus.z);
+    if (state.mode !== 'playing' || dist < 7 || dist > 28 || cactus.cooldown > 0) continue;
+    // Randomised volleys keep routes tense without every cactus firing at once.
+    if (Math.random() > dt * 0.72) continue;
+    cactus.cooldown = rand(2.4, 4.8);
+    const from = new THREE.Vector3(cactus.x, cactus.y + 2.25 * cactus.scale, cactus.z);
+    spawnParticles(from, 7, 0xd8f3b0, 1.6, 0.35, 0);
+    setTimeout(() => {
+      if (state.mode === 'playing') fireSpike(from, player.pos.clone());
+    }, 260);
+  }
+}
+function updatePickups(dt) {
+  for (const pickup of pickups) {
+    if (pickup.taken) {
+      pickup.respawn -= dt;
+      if (pickup.respawn <= 0) { pickup.taken = false; pickup.group.visible = true; }
+      continue;
+    }
+    pickup.marker.rotation.y += dt * 2.4;
+    pickup.marker.position.y = 1.75 + Math.sin(state.time * 2.6 + pickup.phase) * 0.16;
+    const dist = Math.hypot(player.pos.x - pickup.x, player.pos.z - pickup.z);
+    if (dist < 2.9 && player.pos.y < groundY(pickup.x, pickup.z) + 3.2) {
+      pickup.taken = true;
+      pickup.respawn = 26;
+      pickup.group.visible = false;
+      if (pickup.type === 'stones') {
+        player.stones += 10;
+        showToast('<strong>+10 stones</strong>', 2);
+      } else {
+        player.firePots += 2;
+        showToast('<strong>+2 fire pots</strong>', 2);
+      }
+      spawnParticles(pickup.group.position.clone().add(new THREE.Vector3(0, 1, 0)), 28, 0xffd166, 3.6, 0.6, -3);
+      audio.pickup?.();
+      audio.tone(740, 0.16, 'sine', 0.12, 320);
+      updateHud();
+    }
+  }
+}
+function updateEncounters(dt) {
+  state.encounterTimer -= dt;
+  state.raptorTimer -= dt;
+  if (state.encounterTimer <= 0) {
+    state.encounterTimer = rand(13, 24);
+    const dormant = burrowers.filter((b) => b.state === 'dormant' && !b.dead && b.pos.distanceTo(player.pos) > 24 && b.pos.distanceTo(player.pos) < 58);
+    if (dormant.length && Math.random() < 0.72) {
+      const chosen = dormant[Math.floor(Math.random() * dormant.length)];
+      chosen.stateT = 0;
+    }
+  }
+  if (state.raptorTimer <= 0) {
+    state.raptorTimer = rand(34, 58);
+    if (state.questStage >= 1 && Math.random() < 0.78) spawnRaptor();
+  }
+}
+
+function gustDash() {
+  if (state.mode !== 'playing' || player.dashCd > 0) return;
+  player.dashCd = 2.15;
+  player.dashT = 0.42;
+  player.invulnT = Math.max(player.invulnT, 0.48);
+  player.speed = Math.max(player.speed + 9 * player.sailMul, 17 * player.sailMul);
+  spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 0.7, 0)), 42, 0xffe2a8, 6, 0.65, -2, 0.55);
+  audio.noise(0.32, 0.16, 720);
+  showToast('<strong>Gust dash</strong>', 1.15);
+}
+function startGame() {
+  audio.init();
+  state.mode = 'playing';
+  state.startedAt = performance.now();
+  $('start-screen').classList.add('hidden');
+  $('pause-screen').classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  $('crosshair').classList.remove('hidden');
+  showToast('<strong>Fetch water from Sun Oasis.</strong> Follow the gold marker west.', 4.5);
+  showLocation('Wanderer Camp');
+  state.discovered.add('Wanderer Camp');
+  updateHud();
+}
+function pauseGame() {
+  if (state.mode !== 'playing') return;
+  state.mode = 'paused';
+  $('pause-screen').classList.remove('hidden');
+  $('crosshair').classList.add('hidden');
+}
+function resumeGame() {
+  if (state.mode !== 'paused') return;
+  audio.init();
+  state.mode = 'playing';
+  $('pause-screen').classList.add('hidden');
+  $('crosshair').classList.remove('hidden');
+}
+function restartGame() {
+  sessionStorage.setItem('dune-wanderer-autostart', '1');
+  location.reload();
+}
+function chooseUpgrade(choice) {
+  if (choice === 'sail') {
+    player.sailMul += 0.16;
+    showToast('<strong>Broader Sail:</strong> faster crossings and stronger dashes.', 3.5);
+  } else if (choice === 'hull') {
+    player.maxHp += 30;
+    healPlayer(55);
+    showToast('<strong>Ironwood Hull:</strong> +30 max health.', 3.5);
+  } else {
+    player.damageMul += 0.3;
+    showToast('<strong>Heavy Counterweight:</strong> catapult damage up.', 3.5);
+  }
+  $('level-screen').classList.add('hidden');
+  state.mode = 'playing';
+  updateHud();
+}
+
+window.addEventListener('keydown', (event) => {
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.code)) event.preventDefault();
+  if (event.repeat) return;
+  keys.add(event.code);
+  if (event.code === 'Escape') {
+    if (state.mode === 'playing') pauseGame();
+    else if (state.mode === 'paused') resumeGame();
+  }
+  if (state.mode === 'levelup') {
+    if (event.code === 'Digit1') chooseUpgrade('sail');
+    if (event.code === 'Digit2') chooseUpgrade('hull');
+    if (event.code === 'Digit3') chooseUpgrade('catapult');
+    return;
+  }
+  if (state.mode !== 'playing') return;
+  if (event.code === 'Space') fireCatapult(false);
+  if (event.code === 'ShiftLeft' || event.code === 'ShiftRight') gustDash();
+  if (event.code === 'KeyE') interact();
+  if (event.code === 'KeyM') {
+    state.muted = !state.muted;
+    if (audio.master) audio.master.gain.value = state.muted ? 0 : 0.4;
+    showToast(state.muted ? 'Sound muted.' : 'Sound on.', 1.8);
+  }
+});
+window.addEventListener('keyup', (event) => keys.delete(event.code));
+window.addEventListener('blur', () => keys.clear());
+window.addEventListener('mousemove', (event) => {
+  mouse.x = event.clientX;
+  mouse.y = event.clientY;
+  const crosshair = $('crosshair');
+  crosshair.style.left = `${mouse.x}px`;
+  crosshair.style.top = `${mouse.y}px`;
+});
+window.addEventListener('mousedown', (event) => {
+  if (state.mode !== 'playing') return;
+  if (event.target.closest('button')) return;
+  mouse.x = event.clientX;
+  mouse.y = event.clientY;
+  if (event.button === 0) fireCatapult(false);
+  if (event.button === 2) fireCatapult(true);
+});
+window.addEventListener('contextmenu', (event) => event.preventDefault());
+$('start-button').addEventListener('click', startGame);
+$('resume-button').addEventListener('click', resumeGame);
+$('restart-button').addEventListener('click', restartGame);
+$('complete-restart-button').addEventListener('click', restartGame);
+$('respawn-button').addEventListener('click', respawn);
+$('continue-button').addEventListener('click', () => {
+  $('complete-screen').classList.add('hidden');
+  state.mode = 'playing';
+  $('crosshair').classList.remove('hidden');
+});
+document.querySelectorAll('.choice').forEach((button) => {
+  button.addEventListener('click', () => chooseUpgrade(button.dataset.choice));
+});
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+});
+
+function updateObjectiveMarker() {
+  const quest = questInfo();
+  if (!quest.target || state.mode === 'start') {
+    objectiveMarker.visible = false;
+    return;
+  }
+  objectiveMarker.visible = true;
+  const tx = quest.target.x;
+  const tz = quest.target.z;
+  objectiveMarker.position.set(tx, groundY(tx, tz) + 7.2 + Math.sin(state.time * 2.4) * 0.45, tz);
+  objectiveMarker.rotation.y = state.time * 1.8;
+}
+let minimapTimer = 0;
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  state.time += dt;
+  state.windAngle = -0.72 + Math.sin(state.time * 0.055) * 0.42;
+  state.gust = clamp(0.48 + Math.sin(state.time * 0.42) * 0.28 + Math.sin(state.time * 1.37) * 0.16, 0.08, 1);
+  for (const fn of animated) fn(state.time, dt);
+
+  if (state.toastTimer > 0) {
+    state.toastTimer -= dt;
+    if (state.toastTimer <= 0) $('toast').classList.add('hidden');
+  }
+  if (state.locationTimer > 0) {
+    state.locationTimer -= dt;
+    if (state.locationTimer <= 0) $('location-label').classList.remove('show');
+  }
+
+  if (state.mode === 'start') {
+    const a = state.time * 0.12;
+    camera.position.set(player.pos.x + Math.sin(a) * 17, player.pos.y + 7.2, player.pos.z + Math.cos(a) * 17);
+    camera.lookAt(player.pos.x, player.pos.y + 2.2, player.pos.z - 8);
+    player.sail.rotation.y = Math.sin(state.time * 3.2) * 0.06;
+    player.scarf.rotation.x = 0.55 + Math.sin(state.time * 5.4) * 0.16;
+    updateTornadoes(dt);
+    updateParticles(dt);
+  } else if (state.mode === 'playing') {
+    updatePlayer(dt);
+    updateProjectiles(dt);
+    updateBurrowers(dt);
+    updateRaptors(dt);
+    updateMimic(dt);
+    updateTornadoes(dt);
+    updateCacti(dt);
+    updatePickups(dt);
+    updateEncounters(dt);
+    updateParticles(dt);
+    updateObjectiveMarker();
+    updateCompass();
+    updateEnemyBars();
+    minimapTimer -= dt;
+    if (minimapTimer <= 0) {
+      minimapTimer = 0.12;
+      drawMinimap();
+    }
+  } else {
+    updateParticles(dt);
+    updateObjectiveMarker();
+    if (state.mode === 'dead') {
+      player.tilt.rotation.z = lerp(player.tilt.rotation.z, 1.25, 1 - Math.pow(0.01, dt));
+      camera.position.lerp(player.pos.clone().add(new THREE.Vector3(8, 6, 10)), 1 - Math.pow(0.01, dt));
+      camera.lookAt(player.pos.x, player.pos.y + 1.4, player.pos.z);
+    }
+  }
+  renderer.render(scene, camera);
+}
+
+function init() {
+  buildTerrain();
+  buildNature();
+  buildLandmarks();
+  buildParticles();
+  createPlayer();
+  makeObjectiveMarker();
+  createPickups();
+  createBurrowers();
+  createRaptor();
+  createRaptor();
+  createMimic();
+  createTornadoes();
+  buildCompass();
+  camera.position.set(player.pos.x + 13, player.pos.y + 7, player.pos.z + 15);
+  camera.lookAt(player.pos.x, player.pos.y + 2, player.pos.z - 8);
+  updateHud();
+  drawMinimap();
+  const params = new URLSearchParams(location.search);
+  if (params.has('autostart') || sessionStorage.getItem('dune-wanderer-autostart') === '1') {
+    sessionStorage.removeItem('dune-wanderer-autostart');
+    startGame();
+    if (params.has('screenshot')) {
+      player.pos.set(-3, groundY(-3, 50) + 0.12, 50);
+      player.heading = Math.PI + 0.22;
+      cameraYaw = player.heading;
+      player.speed = 15;
+      camera.position.set(player.pos.x + 4.8, player.pos.y + 5.6, player.pos.z + 11.5);
+      camera.lookAt(player.pos.x - 3, player.pos.y + 2.1, player.pos.z - 14);
+    }
+  }
+  window.__DUNE_WANDERER__ = { state, player, mimic, burrowers, raptors, tornadoes, startGame, fireCatapult, triggerMimic, questInfo };
+  animate();
+}
+init();
