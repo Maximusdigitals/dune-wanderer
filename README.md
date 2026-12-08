@@ -22,10 +22,10 @@ The production build is a static Vite site in `dist/`.
 
 ## Controls
 
-- **A / D or Left / Right:** steer and tilt the board
-- **W or Up:** trim sail / boost
+- **W or Up:** hold to sail faster
+- **A / D or Left / Right:** steer left / right and tilt the board
 - **S or Down:** brake
-- **Mouse:** aim the catapult
+- **Mouse:** move the catapult aim point; the dotted arc and gold ring show where the stone will land
 - **Left click or Space:** fire a stone
 - **Right click:** fire a fire pot
 - **Shift:** gust dash / dodge
@@ -33,7 +33,7 @@ The production build is a static Vite site in `dist/`.
 - **Esc:** pause
 - **M:** mute
 
-Slow down near an oasis before pressing **E** to fetch water.
+Release **W** to coast. Hold **S** to brake near an oasis, then press **E** to fetch water.
 
 ## Current slice
 
@@ -42,7 +42,7 @@ Slow down near an oasis before pressing **E** to fetch water.
 - Water quest chain: fetch from Sun Oasis, deliver to camp, investigate Mirage Oasis, survive the oasis mimic, fetch revealed water, and deliver it home.
 - Catapult combat with mouse aim, arcing stones, explosive fire pots, ammo pickups, damage numbers, stun/knockback effects, XP, score, and level-up choices.
 - Encounters: fake oasis mimic with teeth and chase/lunge behaviour, surprise sand maws, dune raptors, spike-shooting cacti, and roaming tornadoes that pull or throw the board.
-- Start screen, HUD, compass, minimap, quest tracker, pause, restart, death/respawn, and quest-complete state.
+- Start screen, compact transparent corner HUD, slim compass, small minimap, quest tracker, pause, restart, death/respawn, and quest-complete state.
 - Performance-conscious instancing for rocks, cacti, dry grass, bones, and clouds; capped pixel ratio and resize handling.
 
 ## Next steps

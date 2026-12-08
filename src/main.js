@@ -59,9 +59,14 @@ function terrainHeight(x, z) {
 const groundY = (x, z) => terrainHeight(x, z);
 
 const container = $('game-canvas');
+const viewportSize = () => ({
+  width: Math.max(320, Math.round(window.visualViewport?.width || window.innerWidth)),
+  height: Math.max(320, Math.round(window.visualViewport?.height || window.innerHeight)),
+});
+const initialViewport = viewportSize();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(initialViewport.width, initialViewport.height, false);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -71,7 +76,7 @@ container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xd8edf2, 125, 380);
-const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 620);
+const camera = new THREE.PerspectiveCamera(58, initialViewport.width / initialViewport.height, 0.1, 620);
 const hemi = new THREE.HemisphereLight(0xcdf3ff, 0xd9a35f, 1.75);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0bd, 3.6);
@@ -657,8 +662,9 @@ function spawnDamageNumber(worldPos, text, kind = '') {
   el.textContent = text;
   damageLayer.appendChild(el);
   const projected = worldPos.clone().project(camera);
-  el.style.left = `${(projected.x * 0.5 + 0.5) * window.innerWidth + rand(-18, 18)}px`;
-  el.style.top = `${(-projected.y * 0.5 + 0.5) * window.innerHeight + rand(-8, 8)}px`;
+  const view = viewportSize();
+  el.style.left = `${(projected.x * 0.5 + 0.5) * view.width + rand(-18, 18)}px`;
+  el.style.top = `${(-projected.y * 0.5 + 0.5) * view.height + rand(-8, 8)}px`;
   setTimeout(() => el.remove(), 790);
 }
 
@@ -977,11 +983,13 @@ function createTornadoes() {
 }
 
 const keys = new Set();
-const mouse = { x: window.innerWidth / 2, y: window.innerHeight / 2, down: false };
+const mouse = { x: initialViewport.width / 2, y: initialViewport.height / 2, down: false };
 let cameraYaw = Math.PI;
 let cameraPitch = 0.34;
 let aimPoint = new THREE.Vector3(0, 5, 35);
 const raycaster = new THREE.Raycaster();
+let aimGuide = null;
+let aimMarker = null;
 
 function showToast(html, seconds = 4.2) {
   const toast = $('toast');
@@ -1115,7 +1123,8 @@ function killMonster(monster) {
 }
 
 function updateAim() {
-  const ndc = new THREE.Vector2((mouse.x / window.innerWidth) * 2 - 1, -(mouse.y / window.innerHeight) * 2 + 1);
+  const view = viewportSize();
+  const ndc = new THREE.Vector2((mouse.x / view.width) * 2 - 1, -(mouse.y / view.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const origin = raycaster.ray.origin;
   const dir = raycaster.ray.direction;
@@ -1143,14 +1152,7 @@ function updateAim() {
   found.y = Math.max(found.y, groundY(found.x, found.z) + 0.7);
   aimPoint.copy(found);
 }
-function fireCatapult(firePot = false) {
-  if (state.mode !== 'playing' || player.reload > 0) return;
-  if (firePot && player.firePots <= 0) { showToast('No fire pots left. Find a red pot in the dunes.', 2.4); return; }
-  if (!firePot && player.stones <= 0) { showToast('No stones left. Sail over a stone pile to reload.', 2.4); return; }
-  updateAim();
-  if (firePot) player.firePots--; else player.stones--;
-  player.reload = firePot ? 0.92 : 0.54;
-  player.fireAnim = 0.32;
+function getCatapultShot(firePot = false) {
   const start = new THREE.Vector3();
   player.catapultArm.getWorldPosition(start);
   start.y += 1.15;
@@ -1161,7 +1163,66 @@ function fireCatapult(firePot = false) {
   const vel = target.clone().sub(start).divideScalar(flight);
   vel.y = (target.y - start.y + 0.5 * gravity * flight * flight) / flight;
   const forward = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
-  vel.addScaledVector(forward, player.speed * 0.22);
+  vel.addScaledVector(forward, player.speed * 0.12);
+  return { start, target, vel, flight, gravity };
+}
+function createAimGuide() {
+  const count = 26;
+  const positions = new Float32Array(count * 3);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  aimGuide = new THREE.Points(geo, new THREE.PointsMaterial({
+    color: 0xffd166, size: 0.34, sizeAttenuation: true, transparent: true, opacity: 0.92,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
+  aimGuide.frustumCulled = false;
+  aimGuide.visible = false;
+  scene.add(aimGuide);
+
+  aimMarker = new THREE.Group();
+  const ring = mesh(
+    new THREE.TorusGeometry(1.05, 0.07, 8, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.95, depthWrite: false }),
+    0, 0, 0, aimMarker,
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.castShadow = false;
+  const dot = sphere(0.16, new THREE.MeshBasicMaterial({ color: 0xff8c42, transparent: true, opacity: 0.95, depthWrite: false }), 0, 0.05, 0, aimMarker, 10, 8);
+  dot.castShadow = false;
+  aimMarker.visible = false;
+  scene.add(aimMarker);
+}
+function updateAimGuide() {
+  if (!aimGuide || !aimMarker) return;
+  const visible = state.mode === 'playing';
+  aimGuide.visible = visible;
+  aimMarker.visible = visible;
+  if (!visible) return;
+  const shot = getCatapultShot(false);
+  const positions = aimGuide.geometry.attributes.position.array;
+  const count = positions.length / 3;
+  for (let i = 0; i < count; i++) {
+    const t = shot.flight * (i / (count - 1));
+    positions[i * 3] = shot.start.x + shot.vel.x * t;
+    positions[i * 3 + 1] = shot.start.y + shot.vel.y * t - 0.5 * shot.gravity * t * t;
+    positions[i * 3 + 2] = shot.start.z + shot.vel.z * t;
+  }
+  aimGuide.geometry.attributes.position.needsUpdate = true;
+  aimMarker.position.copy(shot.target);
+  aimMarker.position.y = groundY(shot.target.x, shot.target.z) + 0.22;
+  const pulse = 1 + Math.sin(state.time * 6) * 0.08;
+  aimMarker.scale.setScalar(pulse);
+}
+
+function fireCatapult(firePot = false) {
+  if (state.mode !== 'playing' || player.reload > 0) return;
+  if (firePot && player.firePots <= 0) { showToast('No fire pots left. Find a red pot in the dunes.', 2.4); return; }
+  if (!firePot && player.stones <= 0) { showToast('No stones left. Sail over a stone pile to reload.', 2.4); return; }
+  updateAim();
+  if (firePot) player.firePots--; else player.stones--;
+  player.reload = firePot ? 0.92 : 0.54;
+  player.fireAnim = 0.32;
+  const { start, vel } = getCatapultShot(firePot);
   const meshObj = firePot
     ? cylinder(0.28, 0.38, 0.58, new THREE.MeshStandardMaterial({ color: 0xb84a39, emissive: 0xff5d1f, emissiveIntensity: 0.65, roughness: 0.65 }), start.x, start.y, start.z, scene, 11)
     : sphere(0.31, materials.rock, start.x, start.y, start.z, scene, 11, 8);
@@ -1307,7 +1368,7 @@ function interact() {
     }
   }
   if (target.id === 'sunOasis') {
-    if (player.speed > 8) { showToast('Too fast. Brake with S, then press E at the water edge.', 3); return; }
+    if (player.speed > 8) { showToast('Too fast. Hold S to brake, then press E at the water edge.', 3); return; }
     player.water = 100;
     healPlayer(18);
     spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 55, 0x5ee7ff, 4.5, 0.85, -6, 1);
@@ -1317,7 +1378,7 @@ function interact() {
   }
   if (target.id === 'mirageOasis') {
     if (!mimic?.dead) { triggerMimic(); return; }
-    if (player.speed > 8) { showToast('Too fast. Brake with S, then press E at the water edge.', 3); return; }
+    if (player.speed > 8) { showToast('Too fast. Hold S to brake, then press E at the water edge.', 3); return; }
     player.water = 100;
     healPlayer(22);
     spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 65, 0x5ee7ff, 5, 0.9, -6, 1);
@@ -1444,8 +1505,9 @@ function updateEnemyBars() {
       monster.bar.style.display = 'none'; continue;
     }
     monster.bar.style.display = 'block';
-    monster.bar.style.left = `${(projected.x * 0.5 + 0.5) * window.innerWidth}px`;
-    monster.bar.style.top = `${(-projected.y * 0.5 + 0.5) * window.innerHeight}px`;
+    const view = viewportSize();
+    monster.bar.style.left = `${(projected.x * 0.5 + 0.5) * view.width}px`;
+    monster.bar.style.top = `${(-projected.y * 0.5 + 0.5) * view.height}px`;
     monster.barFill.style.width = `${clamp(monster.hp / monster.maxHp * 100, 0, 100)}%`;
   }
 }
@@ -1461,9 +1523,11 @@ function updatePlayer(dt) {
   player.fireAnim = Math.max(0, player.fireAnim - dt);
 
   const steerInput = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (keys.has('KeyD') || keys.has('ArrowRight') ? -1 : 0);
-  player.steer = lerp(player.steer, steerInput, 1 - Math.pow(0.0001, dt));
-  const speedFactor = clamp(Math.abs(player.speed) / 13, 0.28, 1.18);
-  player.heading += player.steer * (player.airborne ? 0.52 : 1.18) * speedFactor * dt * (player.speed < -0.5 ? -1 : 1);
+  const throttleInput = keys.has('KeyW') || keys.has('ArrowUp');
+  const brakeInput = keys.has('KeyS') || keys.has('ArrowDown');
+  player.steer = lerp(player.steer, steerInput, 1 - Math.pow(0.000001, dt));
+  const turnRate = player.airborne ? 0.62 : 0.92 + clamp(Math.abs(player.speed) / 18, 0, 1) * 0.72;
+  player.heading += player.steer * turnRate * dt * (player.speed < -0.5 ? -1 : 1);
   const forward = new THREE.Vector3(Math.sin(player.heading), 0, Math.cos(player.heading));
   const windDir = new THREE.Vector3(Math.sin(state.windAngle), 0, Math.cos(state.windAngle));
   const windAlignment = forward.dot(windDir);
@@ -1472,18 +1536,21 @@ function updatePlayer(dt) {
   const slope = (aheadH - behindH) / 8.4;
   let accel = 0;
   if (!player.airborne) {
-    accel += Math.max(0, windAlignment) * (2.1 + state.gust * 2.6) * player.sailMul;
-    if (keys.has('KeyW') || keys.has('ArrowUp')) accel += (7.8 + Math.max(0, windAlignment) * 3.2) * player.sailMul;
-    if (keys.has('KeyS') || keys.has('ArrowDown')) accel -= player.speed > 0.5 ? 13.5 : 3.2;
-    accel -= slope * 17.5;
-    accel -= player.speed * 0.145 + Math.sign(player.speed) * 0.28;
-    if (player.dashT > 0) accel += 25 * player.sailMul;
+    // Clear desktop sailing model: hold W to reach sail speed, release to coast,
+    // hold S to brake. Wind and slope only nudge the result, they do not take over.
+    const cruiseSpeed = Math.max(0, windAlignment) * (3.5 + state.gust * 2.5) * player.sailMul;
+    const targetSpeed = brakeInput ? (player.speed > 0.6 ? 0 : -3.2) : throttleInput ? 24 * player.sailMul : cruiseSpeed;
+    const response = brakeInput ? 3.4 : throttleInput ? 1.55 : 0.55;
+    accel += clamp((targetSpeed - player.speed) * response, brakeInput ? -19 : -7, throttleInput ? 11.5 : 5);
+    accel += clamp(-slope * 6.5, -3.6, 3.6);
+    accel += windAlignment * state.gust * 0.8;
+    if (player.dashT > 0) accel += 24 * player.sailMul;
   } else {
-    accel += Math.max(0, windAlignment) * 1.1;
-    accel -= player.speed * 0.018;
+    accel += Math.max(0, windAlignment) * 0.8;
+    accel -= player.speed * 0.014;
   }
-  player.speed = clamp(player.speed + accel * dt, -4.5, 31 * player.sailMul);
-  if (!keys.has('KeyW') && Math.abs(player.speed) < 0.22 && Math.abs(slope) < 0.08) player.speed = 0;
+  player.speed = clamp(player.speed + accel * dt, -4.5, 30 * player.sailMul);
+  if (!throttleInput && !brakeInput && Math.abs(player.speed) < 0.18 && Math.abs(slope) < 0.08) player.speed = 0;
 
   const prevGround = groundY(player.pos.x, player.pos.z) + 0.12;
   player.pos.addScaledVector(forward, player.speed * dt);
@@ -1511,8 +1578,8 @@ function updatePlayer(dt) {
           showToast(`You clipped a ${collider.label}.`, 2.2);
           player.crashCd = 1;
         }
-        player.speed *= 0.42;
-        player.heading += (dx * forward.z - dz * forward.x > 0 ? -0.22 : 0.22);
+        player.speed *= 0.58;
+        player.heading += (dx * forward.z - dz * forward.x > 0 ? -0.08 : 0.08);
         spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 0.5, 0)), 24, 0xe8c48a, 4.5, 0.6, -5);
       }
     }
@@ -1578,25 +1645,28 @@ function updatePlayer(dt) {
   player.legR.rotation.x = 0.34 - player.steer * 0.16;
 
   updateAim();
+  updateAimGuide();
   const aimLocal = Math.atan2(aimPoint.x - player.pos.x, aimPoint.z - player.pos.z) - player.heading;
   player.catapult.rotation.y = angleLerp(player.catapult.rotation.y, aimLocal, 1 - Math.pow(0.0001, dt));
   const armTarget = player.fireAnim > 0 ? -0.72 + (0.32 - player.fireAnim) * 4.2 : 0.72;
   player.catapultArm.rotation.x = lerp(player.catapultArm.rotation.x, armTarget, 1 - Math.pow(0.000001, dt));
   player.loadedStone.visible = player.reload <= 0.08 && player.stones > 0;
 
-  cameraYaw = angleLerp(cameraYaw, player.heading, 1 - Math.pow(0.018, dt));
+  cameraYaw = angleLerp(cameraYaw, player.heading, 1 - Math.pow(0.002, dt));
   const camForward = new THREE.Vector3(Math.sin(cameraYaw), 0, Math.cos(cameraYaw));
-  const camDist = 11.2 + Math.abs(player.speed) * 0.075;
+  const aspect = camera.aspect || 1.6;
+  const baseCamDist = aspect < 1.15 ? 15.2 : aspect < 1.45 ? 13.4 : 12.2;
+  const camDist = baseCamDist + Math.abs(player.speed) * 0.055;
   const desiredCam = player.pos.clone().addScaledVector(camForward, -camDist);
-  desiredCam.y = player.pos.y + 5.25 + Math.abs(player.speed) * 0.03;
+  desiredCam.y = player.pos.y + (aspect < 1.15 ? 7.0 : 5.8) + Math.abs(player.speed) * 0.025;
   desiredCam.y = Math.max(desiredCam.y, groundY(desiredCam.x, desiredCam.z) + 2.1);
-  camera.position.lerp(desiredCam, 1 - Math.pow(0.00008, dt));
+  camera.position.lerp(desiredCam, 1 - Math.pow(0.00001, dt));
   if (state.shake > 0) {
     camera.position.x += rand(-state.shake, state.shake) * 0.22;
     camera.position.y += rand(-state.shake, state.shake) * 0.16;
     state.shake = Math.max(0, state.shake - dt * 1.8);
   }
-  const look = player.pos.clone().addScaledVector(forward, 6.4).add(new THREE.Vector3(0, 2.0, 0));
+  const look = player.pos.clone().addScaledVector(forward, aspect < 1.15 ? 4.4 : 5.6).add(new THREE.Vector3(0, 1.9, 0));
   camera.lookAt(look);
 
   $('speed-value').textContent = Math.round(Math.abs(player.speed) * 3.6);
@@ -1963,7 +2033,7 @@ function startGame() {
   $('pause-screen').classList.add('hidden');
   $('hud').classList.remove('hidden');
   $('crosshair').classList.remove('hidden');
-  showToast('<strong>Fetch water from Sun Oasis.</strong> Follow the gold marker west.', 4.5);
+  showToast('<strong>Hold W to sail.</strong> A/D steer, S brake. Follow the gold marker to Sun Oasis.', 5);
   showLocation('Wanderer Camp');
   state.discovered.add('Wanderer Camp');
   updateHud();
@@ -2057,12 +2127,17 @@ $('continue-button').addEventListener('click', () => {
 document.querySelectorAll('.choice').forEach((button) => {
   button.addEventListener('click', () => chooseUpgrade(button.dataset.choice));
 });
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+function resizeRenderer() {
+  const view = viewportSize();
+  camera.aspect = view.width / view.height;
+  camera.fov = camera.aspect < 1.05 ? 68 : camera.aspect < 1.35 ? 63 : camera.aspect > 2.05 ? 54 : 58;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-});
+  renderer.setSize(view.width, view.height, false);
+}
+window.addEventListener('resize', resizeRenderer);
+window.addEventListener('orientationchange', () => setTimeout(resizeRenderer, 80));
+window.visualViewport?.addEventListener('resize', resizeRenderer);
 
 function updateObjectiveMarker() {
   const quest = questInfo();
@@ -2140,6 +2215,8 @@ function init() {
   buildLandmarks();
   buildParticles();
   createPlayer();
+  createAimGuide();
+  resizeRenderer();
   makeObjectiveMarker();
   createPickups();
   createBurrowers();
@@ -2165,7 +2242,7 @@ function init() {
       camera.lookAt(player.pos.x - 3, player.pos.y + 2.1, player.pos.z - 14);
     }
   }
-  window.__DUNE_WANDERER__ = { state, player, mimic, burrowers, raptors, tornadoes, startGame, fireCatapult, triggerMimic, questInfo };
+  window.__DUNE_WANDERER__ = { state, player, mimic, burrowers, raptors, tornadoes, startGame, fireCatapult, triggerMimic, questInfo, getAim: () => ({ point: aimPoint.toArray(), guideVisible: !!aimGuide?.visible, markerVisible: !!aimMarker?.visible }) };
   animate();
 }
 init();

@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#79c7e8" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23ffd166'/%3E%3Cpath d='M32 8 L32 48 L52 48 Z' fill='%2315917b'/%3E%3Cpath d='M12 52 Q32 42 52 52 L52 58 L12 58 Z' fill='%238a542f'/%3E%3C/svg%3E" />
     <title>Dune Wanderer</title>
@@ -58,6 +58,7 @@
         <div id="location-label"></div>
         <div id="interact-prompt" class="hidden"><span class="key">E</span><span id="interact-text">Fetch water</span></div>
         <div id="toast" class="hidden"></div>
+        <div id="controls-hint"><b>W</b> sail &nbsp; <b>A/D</b> steer &nbsp; <b>S</b> brake &nbsp; <b>Mouse</b> aim &nbsp; <b>Click</b> fire &nbsp; <b>E</b> interact</div>
         <div id="enemy-bars"></div>
         <div id="damage-numbers"></div>
       </section>
@@ -68,13 +69,13 @@
           <h1>DUNE<br />WANDERER</h1>
           <p class="tagline">Surf the dunes on a wind sail. Fetch water from the oases. Trust none of them.</p>
           <button id="start-button" class="primary-button">Catch the wind</button>
-          <p class="start-note">Desktop mouse and keyboard. Some oases are hungry.</p>
+          <p class="start-note">Hold W to sail. Steer with A and D. Some oases are hungry.</p>
         </div>
         <div class="controls-card panel">
           <h2>Controls</h2>
           <div class="controls-grid">
-            <span><b>A / D</b> Steer and tilt</span><span><b>W</b> Trim sail / boost</span>
-            <span><b>S</b> Brake</span><span><b>Mouse</b> Aim catapult</span>
+            <span><b>W</b> Hold to sail faster</span><span><b>A / D</b> Steer left / right</span>
+            <span><b>S</b> Brake</span><span><b>Mouse</b> Move aim point</span>
             <span><b>Click / Space</b> Fire stone</span><span><b>Right click</b> Fire pot</span>
             <span><b>Shift</b> Gust dash</span><span><b>E</b> Fetch / deliver</span>
             <span><b>Esc</b> Pause</span><span><b>M</b> Mute</span>
