@@ -35,6 +35,21 @@ The production build is a static Vite site in `dist/`.
 
 Release **W** to coast. Hold **S** to brake near an oasis, then press **E** to fetch water.
 
+## Temporary mobile playtest controls
+
+Desktop keyboard and mouse is the OpenGame mode. A removable touch layer is included only so the game can be playtested on a phone:
+
+- **Left thumb:** touch anywhere on the left half; a floating pad appears there. Drag to guide the boat, pull down to brake, release and the pad disappears.
+- **Right thumb:** touch the right half and pull back like a slingshot. The dotted arc and gold ring show the shot. Release to shoot; a tiny pull cancels.
+- **Fire pot:** tap the small Fire pot button to arm the next pull-and-release shot.
+- **Dash:** tap Dash, or double-tap the left side.
+- **Gold button:** appears only when fetch, deliver, or rest is available.
+- **II:** pause.
+
+The layer auto-enables on coarse-pointer touch devices. Use `?mobileControls=1` to force it on, or `?mobileControls=0` to disable it.
+
+To remove it and return to desktop-only: delete `src/mobile-controls.js` and `src/mobile-controls.css`, remove the `initMobileControls` import and hook in `src/main.js`, and remove the `mobileControls` adapter reads in `updateAim`, `updatePlayer`, the start/interact toast wording, the mousedown guard, and the debug export. No desktop movement or combat code needs to change.
+
 ## Current slice
 
 - One bounded, dense desert region with procedural rolling dunes, blue sky, bright sun, wind-blown sand, distant mesas, rocks, cacti, bones, palms, ruins, a watchtower, camp, and two oases.

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './style.css';
+import { initMobileControls } from './mobile-controls.js'; // Temporary mobile playtest layer; remove with src/mobile-controls.*
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
@@ -990,6 +991,7 @@ let aimPoint = new THREE.Vector3(0, 5, 35);
 const raycaster = new THREE.Raycaster();
 let aimGuide = null;
 let aimMarker = null;
+let mobileControls = null; // Temporary adapter state; null/disabled on desktop.
 
 function showToast(html, seconds = 4.2) {
   const toast = $('toast');
@@ -1123,6 +1125,17 @@ function killMonster(monster) {
 }
 
 function updateAim() {
+  if (mobileControls?.enabled && (mobileControls.aiming || mobileControls.aimHold)) {
+    const forward = new THREE.Vector3(Math.sin(cameraYaw), 0, Math.cos(cameraYaw));
+    const right = new THREE.Vector3(-Math.cos(cameraYaw), 0, Math.sin(cameraYaw));
+    const dir = right.multiplyScalar(mobileControls.aimX).addScaledVector(forward, -mobileControls.aimY);
+    if (dir.lengthSq() < 0.001) dir.copy(forward);
+    dir.normalize();
+    const dist = 10 + mobileControls.aimPower * 46;
+    aimPoint.copy(player.pos).addScaledVector(dir, dist);
+    aimPoint.y = groundY(aimPoint.x, aimPoint.z) + 0.7;
+    return;
+  }
   const view = viewportSize();
   const ndc = new THREE.Vector2((mouse.x / view.width) * 2 - 1, -(mouse.y / view.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
@@ -1368,7 +1381,7 @@ function interact() {
     }
   }
   if (target.id === 'sunOasis') {
-    if (player.speed > 8) { showToast('Too fast. Hold S to brake, then press E at the water edge.', 3); return; }
+    if (player.speed > 8) { showToast(mobileControls?.enabled ? 'Too fast. Pull the left pad down to brake at the water edge.' : 'Too fast. Hold S to brake, then press E at the water edge.', 3); return; }
     player.water = 100;
     healPlayer(18);
     spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 55, 0x5ee7ff, 4.5, 0.85, -6, 1);
@@ -1378,7 +1391,7 @@ function interact() {
   }
   if (target.id === 'mirageOasis') {
     if (!mimic?.dead) { triggerMimic(); return; }
-    if (player.speed > 8) { showToast('Too fast. Hold S to brake, then press E at the water edge.', 3); return; }
+    if (player.speed > 8) { showToast(mobileControls?.enabled ? 'Too fast. Pull the left pad down to brake at the water edge.' : 'Too fast. Hold S to brake, then press E at the water edge.', 3); return; }
     player.water = 100;
     healPlayer(22);
     spawnParticles(player.pos.clone().add(new THREE.Vector3(0, 1, 0)), 65, 0x5ee7ff, 5, 0.9, -6, 1);
@@ -1522,9 +1535,30 @@ function updatePlayer(dt) {
   player.crashCd = Math.max(0, player.crashCd - dt);
   player.fireAnim = Math.max(0, player.fireAnim - dt);
 
-  const steerInput = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (keys.has('KeyD') || keys.has('ArrowRight') ? -1 : 0);
+  let steerInput = (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + (keys.has('KeyD') || keys.has('ArrowRight') ? -1 : 0);
   const throttleInput = keys.has('KeyW') || keys.has('ArrowUp');
-  const brakeInput = keys.has('KeyS') || keys.has('ArrowDown');
+  let brakeInput = keys.has('KeyS') || keys.has('ArrowDown');
+  let mobileThrottle = 0;
+  if (mobileControls?.enabled && mobileControls.joystickActive && mobileControls.moveMagnitude > 0) {
+    const moveX = mobileControls.moveX;
+    const moveY = mobileControls.moveY;
+    if (moveY > 0.42) {
+      brakeInput = true;
+      steerInput = clamp(steerInput - moveX, -1, 1);
+    } else {
+      const forward = new THREE.Vector3(Math.sin(cameraYaw), 0, Math.cos(cameraYaw));
+      const right = new THREE.Vector3(-Math.cos(cameraYaw), 0, Math.sin(cameraYaw));
+      const desiredDir = forward.multiplyScalar(-moveY).addScaledVector(right, moveX);
+      if (desiredDir.lengthSq() > 0.001) {
+        const desiredHeading = Math.atan2(desiredDir.x, desiredDir.z);
+        let diff = (desiredHeading - player.heading) % (Math.PI * 2);
+        if (diff > Math.PI) diff -= Math.PI * 2;
+        if (diff < -Math.PI) diff += Math.PI * 2;
+        steerInput = clamp(steerInput + clamp(diff * 1.7, -1, 1), -1, 1);
+      }
+      mobileThrottle = mobileControls.moveMagnitude;
+    }
+  }
   player.steer = lerp(player.steer, steerInput, 1 - Math.pow(0.000001, dt));
   const turnRate = player.airborne ? 0.62 : 0.92 + clamp(Math.abs(player.speed) / 18, 0, 1) * 0.72;
   player.heading += player.steer * turnRate * dt * (player.speed < -0.5 ? -1 : 1);
@@ -1539,9 +1573,9 @@ function updatePlayer(dt) {
     // Clear desktop sailing model: hold W to reach sail speed, release to coast,
     // hold S to brake. Wind and slope only nudge the result, they do not take over.
     const cruiseSpeed = Math.max(0, windAlignment) * (3.5 + state.gust * 2.5) * player.sailMul;
-    const targetSpeed = brakeInput ? (player.speed > 0.6 ? 0 : -3.2) : throttleInput ? 24 * player.sailMul : cruiseSpeed;
-    const response = brakeInput ? 3.4 : throttleInput ? 1.55 : 0.55;
-    accel += clamp((targetSpeed - player.speed) * response, brakeInput ? -19 : -7, throttleInput ? 11.5 : 5);
+    const targetSpeed = brakeInput ? (player.speed > 0.6 ? 0 : -3.2) : throttleInput ? 24 * player.sailMul : mobileThrottle > 0 ? (7 + 17 * mobileThrottle) * player.sailMul : cruiseSpeed;
+    const response = brakeInput ? 3.4 : throttleInput || mobileThrottle > 0 ? 1.55 : 0.55;
+    accel += clamp((targetSpeed - player.speed) * response, brakeInput ? -19 : -7, throttleInput || mobileThrottle > 0 ? 11.5 : 5);
     accel += clamp(-slope * 6.5, -3.6, 3.6);
     accel += windAlignment * state.gust * 0.8;
     if (player.dashT > 0) accel += 24 * player.sailMul;
@@ -1550,7 +1584,7 @@ function updatePlayer(dt) {
     accel -= player.speed * 0.014;
   }
   player.speed = clamp(player.speed + accel * dt, -4.5, 30 * player.sailMul);
-  if (!throttleInput && !brakeInput && Math.abs(player.speed) < 0.18 && Math.abs(slope) < 0.08) player.speed = 0;
+  if (!throttleInput && !mobileThrottle && !brakeInput && Math.abs(player.speed) < 0.18 && Math.abs(slope) < 0.08) player.speed = 0;
 
   const prevGround = groundY(player.pos.x, player.pos.z) + 0.12;
   player.pos.addScaledVector(forward, player.speed * dt);
@@ -2033,7 +2067,7 @@ function startGame() {
   $('pause-screen').classList.add('hidden');
   $('hud').classList.remove('hidden');
   $('crosshair').classList.remove('hidden');
-  showToast('<strong>Hold W to sail.</strong> A/D steer, S brake. Follow the gold marker to Sun Oasis.', 5);
+  showToast(mobileControls?.enabled ? '<strong>Left thumb to sail.</strong> Right thumb pulls back to aim. Follow the gold marker to Sun Oasis.' : '<strong>Hold W to sail.</strong> A/D steer, S brake. Follow the gold marker to Sun Oasis.', 5);
   showLocation('Wanderer Camp');
   state.discovered.add('Wanderer Camp');
   updateHud();
@@ -2106,6 +2140,7 @@ window.addEventListener('mousemove', (event) => {
   crosshair.style.top = `${mouse.y}px`;
 });
 window.addEventListener('mousedown', (event) => {
+  if (mobileControls?.enabled) return;
   if (state.mode !== 'playing') return;
   if (event.target.closest('button')) return;
   mouse.x = event.clientX;
@@ -2126,6 +2161,17 @@ $('continue-button').addEventListener('click', () => {
 });
 document.querySelectorAll('.choice').forEach((button) => {
   button.addEventListener('click', () => chooseUpgrade(button.dataset.choice));
+});
+// Temporary removable mobile playtest layer. Delete this hook with src/mobile-controls.*
+mobileControls = initMobileControls({
+  onFire: (firePot) => fireCatapult(firePot),
+  onInteract: interact,
+  onDash: gustDash,
+  onPause: pauseGame,
+  getMode: () => state.mode,
+  getInteractLabel: () => nearestInteract()?.label || '',
+  getDashReady: () => player.dashCd <= 0,
+  getFirePots: () => player.firePots,
 });
 function resizeRenderer() {
   const view = viewportSize();
@@ -2242,7 +2288,7 @@ function init() {
       camera.lookAt(player.pos.x - 3, player.pos.y + 2.1, player.pos.z - 14);
     }
   }
-  window.__DUNE_WANDERER__ = { state, player, mimic, burrowers, raptors, tornadoes, startGame, fireCatapult, triggerMimic, questInfo, getAim: () => ({ point: aimPoint.toArray(), guideVisible: !!aimGuide?.visible, markerVisible: !!aimMarker?.visible }) };
+  window.__DUNE_WANDERER__ = { state, player, mobileControls, mimic, burrowers, raptors, tornadoes, startGame, fireCatapult, triggerMimic, questInfo, getAim: () => ({ point: aimPoint.toArray(), guideVisible: !!aimGuide?.visible, markerVisible: !!aimMarker?.visible }) };
   animate();
 }
 init();
