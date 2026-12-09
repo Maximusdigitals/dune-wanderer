@@ -1,6 +1,6 @@
 # Dune Wanderer
 
-A compact open-world desert action RPG vertical slice for OpenGame Game Jam #1. You are a sandman surfing rolling dunes on a wind-powered board with a sail and a small catapult. Fetch water from oases, deliver it to camp, and beware: one oasis is a mimic with teeth.
+An open-world desert action RPG vertical slice for OpenGame Game Jam #1. You are a sandman surfing rolling dunes on a wind-powered board with a sail and a small catapult. Fetch water from oases, deliver it to camp, and beware: one oasis is a mimic with teeth.
 
 ## Run locally
 
@@ -40,8 +40,8 @@ Release **W** to coast. Hold **S** to brake near an oasis, then press **E** to f
 Desktop keyboard and mouse is the OpenGame mode. A removable touch layer is included only so the game can be playtested on a phone:
 
 - **Left thumb:** touch anywhere on the left half; a floating pad appears there. Drag to guide the boat, pull down to brake, release and the pad disappears.
-- **Right thumb:** touch the right half and pull back like a slingshot. The dotted arc and gold ring show the shot. Release to shoot; a tiny pull cancels.
-- **Fire pot:** tap the small Fire pot button to arm the next pull-and-release shot.
+- **Right thumb:** tap or hold the right half to aim and fire immediately, like a gun. No drag or release shot. Swipe horizontally on the right half to look left or right.
+- **Fire pot:** tap the small Fire pot button to arm the next right-side tap shot.
 - **Dash:** tap Dash, or double-tap the left side.
 - **Gold button:** appears only when fetch, deliver, or rest is available.
 - **II:** pause.
@@ -52,11 +52,12 @@ To remove it and return to desktop-only: delete `src/mobile-controls.js` and `sr
 
 ## Current slice
 
-- One bounded, dense desert region with procedural rolling dunes, blue sky, bright sun, wind-blown sand, distant mesas, rocks, cacti, bones, palms, ruins, a watchtower, camp, and two oases.
+- One large bounded desert region (205-unit radius) with procedural rolling dunes, blue sky, bright sun, wind-blown sand, distant mesas, rocks, cacti, bones, palms, ruins, a watchtower, camp, two oases, an outpost, glass dunes, a stranded traveler, and three sand caves.
 - Sand-sail movement with steering tilt, slope acceleration, wind gusts, braking, gust dash, airtime off crests, landing feedback, crashes, and sand spray.
 - Water quest chain: fetch from Sun Oasis, deliver to camp, investigate Mirage Oasis, survive the oasis mimic, fetch revealed water, and deliver it home.
 - Catapult combat with mouse aim, arcing stones, explosive fire pots, ammo pickups, damage numbers, stun/knockback effects, XP, score, and level-up choices.
-- Encounters: fake oasis mimic with teeth and chase/lunge behaviour, surprise sand maws, dune raptors, spike-shooting cacti, and roaming tornadoes that pull or throw the board.
+- Encounters are territorial: sand maws, dune raptors, buzzards, and the oasis mimic only aggro when close, then leash, return to their zones, and calm down if you escape. Only a hidden random minority of identical-looking cacti shoot, and only in range. Roaming tornadoes pull or throw the board.
+- Optional mini missions: collect 3 sun shards, recover the Whisper Cave relic, give supplies to the stranded traveler, and pass through 3 wind rings.
 - Start screen, compact transparent corner HUD, slim compass, small minimap, quest tracker, pause, restart, death/respawn, and quest-complete state.
 - Performance-conscious instancing for rocks, cacti, dry grass, bones, and clouds; capped pixel ratio and resize handling.
 

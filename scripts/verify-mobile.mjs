@@ -109,31 +109,69 @@ const results = {};
     speed: window.__DUNE_WANDERER__.player.speed,
   }));
 
-  // Right thumb pull-back aim while left pad stays down: simultaneous multi-touch.
+  // Right tap fires immediately on touch down. No drag, no release shot.
   await pointer(page, 'pointerdown', 22, 292, 470);
-  await pointer(page, 'pointermove', 22, 252, 574);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(250);
   const aiming = await page.evaluate(() => ({
     joystickActive: window.__DUNE_MOBILE_CONTROLS__.joystickActive,
     aiming: window.__DUNE_MOBILE_CONTROLS__.aiming,
-    aimPower: window.__DUNE_MOBILE_CONTROLS__.aimPower,
+    firing: window.__DUNE_MOBILE_CONTROLS__.firing,
+    stones: window.__DUNE_WANDERER__.player.stones,
     aim: window.__DUNE_WANDERER__.getAim(),
     aimVisible: !document.getElementById('mobile-aim').classList.contains('hidden'),
   }));
-  await page.screenshot({ path: 'screenshots/gameplay-mobile-portrait.png' });
-  await pointer(page, 'pointerup', 22, 252, 574);
-  await page.waitForTimeout(400);
+  // Hold repeats only when reload is ready.
+  await page.evaluate(() => { window.__DUNE_WANDERER__.player.reload = 0; });
+  await page.waitForFunction((stones) => window.__DUNE_WANDERER__.player.stones < stones, aiming.stones, { timeout: 10000 });
+  const afterHold = await page.evaluate(() => ({ stones: window.__DUNE_WANDERER__.player.stones }));
+  await pointer(page, 'pointerup', 22, 292, 470);
+  await page.evaluate(() => { window.__DUNE_WANDERER__.player.reload = 0; });
+  await page.waitForTimeout(350);
   const afterFire = await page.evaluate(() => ({
     stones: window.__DUNE_WANDERER__.player.stones,
     aiming: window.__DUNE_MOBILE_CONTROLS__.aiming,
   }));
 
-  // Tiny pull cancels without wasting ammo.
-  await pointer(page, 'pointerdown', 23, 300, 480);
-  await pointer(page, 'pointermove', 23, 296, 488);
-  await pointer(page, 'pointerup', 23, 296, 488);
+  // Horizontal right swipe looks instead of pull-aiming; release adds no shot.
+  const yawBefore = await page.evaluate(() => window.__DUNE_WANDERER__.getCameraYaw());
+  await pointer(page, 'pointerdown', 23, 250, 470);
+  await page.waitForTimeout(150);
+  const swipeTapStones = await page.evaluate(() => window.__DUNE_WANDERER__.player.stones);
+  await pointer(page, 'pointermove', 23, 292, 474);
+  await pointer(page, 'pointermove', 23, 342, 478);
   await page.waitForTimeout(250);
+  const swipe = await page.evaluate(() => {
+    window.__DUNE_WANDERER__.simulate(0.5);
+    return {
+      lookYawOffset: window.__DUNE_MOBILE_CONTROLS__.lookYawOffset,
+      lookSwipeActive: window.__DUNE_MOBILE_CONTROLS__.lookSwipeActive,
+      firing: window.__DUNE_MOBILE_CONTROLS__.firing,
+      cameraYaw: window.__DUNE_WANDERER__.getCameraYaw(),
+      stones: window.__DUNE_WANDERER__.player.stones,
+    };
+  });
+  await page.evaluate(() => { window.__DUNE_WANDERER__.player.reload = 0; });
+  await pointer(page, 'pointerup', 23, 342, 478);
+  await page.waitForTimeout(300);
   const afterCancel = await page.evaluate(() => ({ stones: window.__DUNE_WANDERER__.player.stones }));
+
+  // Stage a cave + buzzard screenshot in the expanded world.
+  await page.evaluate(() => {
+    const game = window.__DUNE_WANDERER__;
+    const cave = game.caves[0];
+    game.player.pos.set(cave.x + 18, 6, cave.z + 18);
+    game.player.heading = Math.atan2(cave.x - game.player.pos.x, cave.z - game.player.pos.z);
+    game.player.speed = 0;
+    game.mobileControls.lookYawOffset = 0;
+    const buzzard = game.buzzards[0];
+    buzzard.pos.set(cave.x + 10, game.player.pos.y + 7, cave.z + 10);
+    buzzard.state = 'circle';
+    buzzard.center.copy(game.player.pos);
+    game.simulate(0.4);
+  });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: 'screenshots/gameplay-mobile-portrait.png' });
+  await page.screenshot({ path: 'screenshots/sand-cave-mobile.png' });
 
   await pointer(page, 'pointerup', 11, 126, 596);
   await page.waitForTimeout(200);
@@ -166,7 +204,7 @@ const results = {};
   await page.waitForTimeout(350);
   const delivered = await page.evaluate(() => ({ water: window.__DUNE_WANDERER__.player.water, quest: window.__DUNE_WANDERER__.state.questStage, xp: window.__DUNE_WANDERER__.player.xp }));
 
-  results.portrait = { startFit, before, joystickVisible, sailing, aiming, afterFire, afterCancel, joystickGone, hud, fetchLabel, fetched, delivered, errors };
+  results.portrait = { startFit, before, joystickVisible, sailing, aiming, afterHold, afterFire, yawBefore, swipeTapStones, swipe, afterCancel, joystickGone, hud, fetchLabel, fetched, delivered, errors };
   await page.close();
 }
 
@@ -217,11 +255,15 @@ if (!(p.sailing.speed > 4)) failures.push(`joystick did not build sail speed: ${
 const moved = Math.hypot(p.sailing.pos[0] - p.before.pos[0], p.sailing.pos[2] - p.before.pos[2]);
 if (!(moved > 2.5)) failures.push(`joystick did not move boat enough: ${moved}`);
 if (!(p.sailing.heading < p.before.heading - 0.08)) failures.push(`joystick up-right did not steer right: ${p.before.heading} -> ${p.sailing.heading}`);
-if (!p.aiming.joystickActive || !p.aiming.aiming || !p.aiming.aimVisible) failures.push('simultaneous joystick + aim failed');
-if (!(p.aiming.aim.point[0] > p.sailing.pos[0])) failures.push('pull left/down did not aim right/forward in world space');
+if (!p.aiming.joystickActive || !p.aiming.aiming || !p.aiming.firing || !p.aiming.aimVisible) failures.push('simultaneous joystick + tap fire failed');
+if (!(p.aiming.stones === p.before.stones - 1)) failures.push('right tap did not fire immediately on touch down');
 if (!p.aiming.aim.guideVisible || !p.aiming.aim.markerVisible) failures.push('mobile aim guide/marker not visible');
-if (!(p.afterFire.stones === p.before.stones - 1)) failures.push('right pull release did not consume one stone');
-if (!(p.afterCancel.stones === p.afterFire.stones)) failures.push('tiny pull cancel wasted ammo');
+if (!(p.afterHold.stones === p.aiming.stones - 1)) failures.push('holding right side did not repeat fire after reload');
+if (!(p.afterFire.stones === p.afterHold.stones)) failures.push('release added an extra shot');
+if (!p.swipe.lookSwipeActive || p.swipe.firing) failures.push('right swipe did not switch to look mode');
+if (!(p.swipe.lookYawOffset < -0.15)) failures.push(`swipe right did not create look offset: ${p.swipe.lookYawOffset}`);
+if (!(Math.abs(p.swipe.cameraYaw - p.yawBefore) > 0.08)) failures.push(`swipe did not change camera yaw: ${p.yawBefore} -> ${p.swipe.cameraYaw}`);
+if (!(p.afterCancel.stones === p.swipeTapStones)) failures.push('swipe release added a shot');
 if (!p.joystickGone.hidden || p.joystickGone.active || p.joystickGone.magnitude !== 0) failures.push('joystick did not disappear/reset on release');
 if (p.hud.centerCoveredBy.length) failures.push(`portrait HUD covers center: ${p.hud.centerCoveredBy.join(', ')}`);
 if (p.hud.outside.length) failures.push(`portrait HUD outside viewport: ${p.hud.outside.join(', ')}`);

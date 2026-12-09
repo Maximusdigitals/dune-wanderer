@@ -25,11 +25,13 @@ export function initMobileControls(options = {}) {
     moveMagnitude: 0,
     joystickActive: false,
     aiming: false,
+    firing: false,
     aimHold: false,
-    aimX: 0,
-    aimY: -1,
-    aimPower: 0.45,
-    aimPullPx: 0,
+    aimScreenX: 0.72,
+    aimScreenY: 0.42,
+    lookYawOffset: 0,
+    lookSwipeActive: false,
+    shotsFired: 0,
     nextFirePot: false,
   };
   window.__DUNE_MOBILE_CONTROLS__ = state;
@@ -47,7 +49,7 @@ export function initMobileControls(options = {}) {
       <div class="mobile-aim-line"></div>
       <div class="mobile-aim-anchor"></div>
       <div class="mobile-aim-knob"></div>
-      <div class="mobile-aim-power">PULL</div>
+      <div class="mobile-aim-power">FIRE</div>
     </div>
     <button id="mobile-pause" class="mobile-button mobile-pause" type="button" aria-label="Pause">II</button>
     <button id="mobile-interact" class="mobile-button mobile-interact hidden" type="button">Fetch water</button>
@@ -70,25 +72,27 @@ export function initMobileControls(options = {}) {
 
   // Touch wording lives here so removing this layer restores desktop copy.
   const startNote = document.querySelector('.start-note');
-  if (startNote) startNote.textContent = 'Left thumb guides the boat. Right thumb pulls back to aim, release to shoot.';
+  if (startNote) startNote.textContent = 'Left thumb guides the boat. Tap or hold the right side to fire. Swipe right side to look.';
   const controlsGrid = document.querySelector('.controls-grid');
   if (controlsGrid) {
     controlsGrid.innerHTML = `
       <span><b>Left thumb</b> Touch and drag to sail</span><span><b>Pull down</b> Brake</span>
-      <span><b>Right thumb</b> Pull back to aim</span><span><b>Release</b> Shoot stone</span>
-      <span><b>Fire pot</b> Tap, then pull and release</span><span><b>Dash</b> Gust dash</span>
+      <span><b>Right tap / hold</b> Aim and fire</span><span><b>Right swipe</b> Look left / right</span>
+      <span><b>Fire pot</b> Tap, then tap right side</span><span><b>Dash</b> Gust dash</span>
       <span><b>Gold button</b> Fetch / deliver</span><span><b>II</b> Pause</span>`;
   }
   const hint = document.getElementById('controls-hint');
-  if (hint) hint.innerHTML = '<b>Left</b> sail &nbsp; <b>Right</b> pull aim, release shoot';
+  if (hint) hint.innerHTML = '<b>Left</b> sail &nbsp; <b>Right tap</b> fire &nbsp; <b>Right swipe</b> look';
   const miniControls = document.querySelector('.mini-controls');
-  if (miniControls) miniControls.textContent = 'Left thumb sail · Pull down brake · Right thumb pull aim · Release shoot · Gold button fetch or deliver';
+  if (miniControls) miniControls.textContent = 'Left thumb sail · Pull down brake · Right tap or hold fire · Right swipe look · Gold button fetch or deliver';
 
   let joystickPointerId = null;
   let joystickStart = null;
   let aimPointerId = null;
   let aimStart = null;
   let aimCurrent = null;
+  let aimLastX = 0;
+  let lastHoldFireAt = 0;
   let lastLeftTap = { time: 0, x: 0, y: 0 };
 
   const isPlaying = () => options.getMode?.() === 'playing';
@@ -107,42 +111,46 @@ export function initMobileControls(options = {}) {
     aimStart = null;
     aimCurrent = null;
     state.aiming = false;
-    state.aimPullPx = 0;
+    state.firing = false;
+    state.aimHold = false;
+    state.lookSwipeActive = false;
     aimEl.classList.add('hidden');
+  }
+  function tryFire() {
+    if (!isPlaying()) return false;
+    const firePot = state.nextFirePot;
+    state.aimHold = true;
+    const fired = options.onFire?.(firePot);
+    state.aimHold = false;
+    if (fired) {
+      state.shotsFired++;
+      lastHoldFireAt = performance.now();
+      if (firePot) {
+        state.nextFirePot = false;
+        firePotButton.classList.remove('armed');
+      }
+    }
+    return !!fired;
   }
   function updateJoystickVisual(dx, dy) {
     joystickKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
   function updateAimVisual() {
-    if (!aimStart || !aimCurrent) return;
-    const pullX = aimStart.x - aimCurrent.x;
-    const pullY = aimStart.y - aimCurrent.y;
-    const len = Math.hypot(pullX, pullY);
-    aimAnchor.style.left = `${aimStart.x}px`;
-    aimAnchor.style.top = `${aimStart.y}px`;
+    if (!aimCurrent) return;
+    aimAnchor.style.left = `${aimCurrent.x}px`;
+    aimAnchor.style.top = `${aimCurrent.y}px`;
     aimKnob.style.left = `${aimCurrent.x}px`;
     aimKnob.style.top = `${aimCurrent.y}px`;
-    aimLine.style.left = `${aimStart.x}px`;
-    aimLine.style.top = `${aimStart.y}px`;
-    aimLine.style.width = `${len}px`;
-    aimLine.style.transform = `rotate(${Math.atan2(aimCurrent.y - aimStart.y, aimCurrent.x - aimStart.x)}rad)`;
-    aimPowerEl.style.left = `${aimStart.x}px`;
-    aimPowerEl.style.top = `${aimStart.y - 54}px`;
-    aimPowerEl.textContent = len < 24 ? 'PULL MORE' : `POWER ${Math.round(state.aimPower * 100)}%`;
+    aimLine.style.display = 'none';
+    aimPowerEl.style.left = `${aimCurrent.x}px`;
+    aimPowerEl.style.top = `${aimCurrent.y - 42}px`;
+    aimPowerEl.textContent = state.lookSwipeActive ? 'LOOK' : 'FIRE';
   }
-  function setAimFromPull() {
-    if (!aimStart || !aimCurrent) return 0;
-    const pullX = aimStart.x - aimCurrent.x;
-    const pullY = aimStart.y - aimCurrent.y;
-    const len = Math.hypot(pullX, pullY);
-    state.aimPullPx = len;
-    if (len > 0.01) {
-      state.aimX = pullX / len;
-      state.aimY = pullY / len;
-    }
-    state.aimPower = clamp((len - 24) / 126, 0, 1);
+  function setAimFromTouch() {
+    if (!aimCurrent) return;
+    state.aimScreenX = clamp(aimCurrent.x / window.innerWidth, 0.02, 0.98);
+    state.aimScreenY = clamp(aimCurrent.y / window.innerHeight, 0.02, 0.98);
     updateAimVisual();
-    return len;
   }
 
   root.addEventListener('pointerdown', (event) => {
@@ -167,10 +175,13 @@ export function initMobileControls(options = {}) {
       aimPointerId = event.pointerId;
       aimStart = { x, y };
       aimCurrent = { x, y };
+      aimLastX = x;
       state.aiming = true;
-      state.aimHold = false;
+      state.firing = true;
+      state.lookSwipeActive = false;
       aimEl.classList.remove('hidden');
-      setAimFromPull();
+      setAimFromTouch();
+      tryFire();
     }
   }, { passive: false });
 
@@ -202,26 +213,27 @@ export function initMobileControls(options = {}) {
     }
     if (event.pointerId === aimPointerId && aimStart) {
       event.preventDefault();
+      const dxTotal = event.clientX - aimStart.x;
+      const dyTotal = event.clientY - aimStart.y;
+      if (!state.lookSwipeActive && Math.abs(dxTotal) > 30 && Math.abs(dxTotal) > Math.abs(dyTotal) * 1.15) {
+        state.lookSwipeActive = true;
+        state.firing = false;
+      }
+      if (state.lookSwipeActive) {
+        const deltaX = event.clientX - aimLastX;
+        state.lookYawOffset = clamp(state.lookYawOffset - deltaX * 0.0048, -1.15, 1.15);
+      }
+      aimLastX = event.clientX;
       aimCurrent = { x: event.clientX, y: event.clientY };
-      setAimFromPull();
+      setAimFromTouch();
     }
   }, { passive: false });
 
   function endPointer(event, cancelled = false) {
     if (event.pointerId === joystickPointerId) resetJoystick();
     if (event.pointerId === aimPointerId) {
-      aimCurrent = { x: event.clientX, y: event.clientY };
-      const len = setAimFromPull();
-      const shouldFire = !cancelled && len >= 24 && isPlaying();
-      const firePot = state.nextFirePot;
+      // Tap/hold already fired on touch down. Release never adds a shot.
       resetAim();
-      if (shouldFire) {
-        state.aimHold = true;
-        options.onFire?.(firePot);
-        state.aimHold = false;
-        state.nextFirePot = false;
-        firePotButton.classList.remove('armed');
-      }
     }
   }
   root.addEventListener('pointerup', (event) => endPointer(event, false), { passive: false });
@@ -250,6 +262,7 @@ export function initMobileControls(options = {}) {
       if (joystickPointerId !== null) resetJoystick();
       if (aimPointerId !== null) resetAim();
     }
+    if (playing && state.firing && !state.lookSwipeActive && performance.now() - lastHoldFireAt > 140) tryFire();
     const label = playing ? options.getInteractLabel?.() : '';
     interactButton.classList.toggle('hidden', !label);
     if (label) interactButton.textContent = label;

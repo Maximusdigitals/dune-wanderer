@@ -93,6 +93,7 @@ body.mobile-controls-active #interact-prompt .key {
   box-shadow: 0 0 22px rgba(255, 180, 84, 0.55);
 }
 .mobile-aim-knob {
+  display: none;
   width: 52px;
   height: 52px;
   border: 2px solid rgba(255, 248, 232, 0.9);
