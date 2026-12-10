@@ -181,6 +181,9 @@ body.mobile-controls-active .bar-label { white-space: nowrap; font-size: 7.5px; 
 body.mobile-controls-active #ammo-row { white-space: nowrap; font-size: 9.5px; gap: 5px; }
 body.mobile-controls-active #player-name { font-size: 13px; }
 body.mobile-controls-active #quest-card { width: 138px; padding: 7px 9px; }
+body.mobile-controls-active #stat-row { font-size: 8.5px; gap: 1px 5px; }
+body.mobile-controls-active #quest-log { top: calc(var(--safe-top) + 154px); width: min(270px, 76vw); max-height: calc(100dvh - 292px); }
+.mobile-quest-log { top: calc(var(--safe-top) + 42px); left: 50%; width: 58px; height: 34px; margin-left: -29px; border-radius: 999px; font-size: 11px; }
 body.mobile-controls-active #quest-card h2 { font-size: 15px; }
 body.mobile-controls-active #quest-card p { font-size: 10.5px; }
 body.mobile-controls-active #compass { display: none; }

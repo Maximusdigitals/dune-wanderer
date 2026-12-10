@@ -51,6 +51,7 @@ export function initMobileControls(options = {}) {
       <div class="mobile-aim-knob"></div>
       <div class="mobile-aim-power">FIRE</div>
     </div>
+    <button id="mobile-quest-log" class="mobile-button mobile-quest-log" type="button" aria-label="Quest log">Quests</button>
     <button id="mobile-pause" class="mobile-button mobile-pause" type="button" aria-label="Pause">II</button>
     <button id="mobile-interact" class="mobile-button mobile-interact hidden" type="button">Fetch water</button>
     <button id="mobile-fire-pot" class="mobile-button mobile-fire-pot" type="button">Fire pot</button>
@@ -66,6 +67,7 @@ export function initMobileControls(options = {}) {
   const aimKnob = root.querySelector('.mobile-aim-knob');
   const aimPowerEl = root.querySelector('.mobile-aim-power');
   const pauseButton = root.querySelector('#mobile-pause');
+  const questLogButton = root.querySelector('#mobile-quest-log');
   const interactButton = root.querySelector('#mobile-interact');
   const firePotButton = root.querySelector('#mobile-fire-pot');
   const dashButton = root.querySelector('#mobile-dash');
@@ -82,7 +84,7 @@ export function initMobileControls(options = {}) {
       <span><b>Gold button</b> Fetch / deliver</span><span><b>II</b> Pause</span>`;
   }
   const hint = document.getElementById('controls-hint');
-  if (hint) hint.innerHTML = '<b>Left</b> sail &nbsp; <b>Right hold</b> rapid fire &nbsp; <b>Right swipe</b> look';
+  if (hint) hint.innerHTML = '<b>Left</b> sail &nbsp; <b>Right hold</b> rapid fire &nbsp; <b>Quests</b> stats and missions';
   const miniControls = document.querySelector('.mini-controls');
   if (miniControls) miniControls.textContent = 'Left thumb sail · Pull down brake · Right tap or hold fire · Right swipe look · Gold button fetch or deliver';
 
@@ -239,10 +241,11 @@ export function initMobileControls(options = {}) {
   root.addEventListener('pointerup', (event) => endPointer(event, false), { passive: false });
   root.addEventListener('pointercancel', (event) => endPointer(event, true), { passive: false });
 
-  for (const button of [pauseButton, interactButton, firePotButton, dashButton]) {
+  for (const button of [pauseButton, questLogButton, interactButton, firePotButton, dashButton]) {
     button.addEventListener('pointerdown', (event) => event.stopPropagation());
   }
   pauseButton.addEventListener('click', () => options.onPause?.());
+  questLogButton.addEventListener('click', () => options.onQuestLog?.());
   interactButton.addEventListener('click', () => options.onInteract?.());
   dashButton.addEventListener('click', () => options.onDash?.());
   firePotButton.addEventListener('click', () => {

@@ -37,7 +37,7 @@ async function pointer(page, type, pointerId, x, y) {
 
 async function hudCheck(page) {
   return page.evaluate(() => {
-    const ids = ['player-card', 'quest-card', 'speed-card', 'minimap', 'mobile-pause', 'mobile-dash', 'mobile-fire-pot'];
+    const ids = ['player-card', 'quest-card', 'speed-card', 'minimap', 'mobile-pause', 'mobile-quest-log', 'mobile-dash', 'mobile-fire-pot'];
     const rects = {};
     for (const id of ids) {
       const el = document.getElementById(id);
@@ -182,6 +182,15 @@ const results = {};
   }));
 
   const hud = await hudCheck(page);
+  await page.tap('#mobile-quest-log');
+  await page.waitForTimeout(300);
+  const questLog = await page.evaluate(() => ({
+    open: window.__DUNE_WANDERER__.state.questLogOpen,
+    visible: !document.getElementById('quest-log').classList.contains('hidden'),
+    text: document.getElementById('quest-log').textContent,
+  }));
+  await page.screenshot({ path: 'screenshots/rpg-quest-log-mobile.png' });
+  await page.tap('#mobile-quest-log');
 
   // Contextual interact button: fetch, then deliver.
   await page.evaluate(() => {
@@ -240,7 +249,7 @@ const results = {};
   await page.waitForTimeout(150);
   await page.screenshot({ path: 'screenshots/sandworm-mobile.png' });
 
-  results.portrait = { startFit, before, joystickVisible, sailing, aiming, afterHold, afterFire, yawBefore, swipeTapStones, swipe, afterCancel, joystickGone, hud, fetchLabel, fetched, delivered, trapClosing, sandworm, errors };
+  results.portrait = { startFit, before, joystickVisible, sailing, aiming, afterHold, afterFire, yawBefore, swipeTapStones, swipe, afterCancel, joystickGone, hud, questLog, fetchLabel, fetched, delivered, trapClosing, sandworm, errors };
   await page.close();
 }
 
@@ -303,6 +312,7 @@ if (!(p.afterCancel.stones === p.swipeTapStones)) failures.push('swipe release a
 if (!p.joystickGone.hidden || p.joystickGone.active || p.joystickGone.magnitude !== 0) failures.push('joystick did not disappear/reset on release');
 if (p.hud.centerCoveredBy.length) failures.push(`portrait HUD covers center: ${p.hud.centerCoveredBy.join(', ')}`);
 if (p.hud.outside.length) failures.push(`portrait HUD outside viewport: ${p.hud.outside.join(', ')}`);
+if (!p.questLog.open || !p.questLog.visible || !p.questLog.text.includes('Quest Log')) failures.push('mobile quest log button failed');
 if (p.fetched.water !== 100 || p.fetched.quest !== 1) failures.push('mobile fetch interaction failed');
 if (p.delivered.water !== 0 || p.delivered.quest !== 2) failures.push('mobile deliver interaction failed');
 if (p.trapClosing.state !== 'closing' || !p.trapClosing.trapVisible || !p.trapClosing.card) failures.push('trap oasis did not close on fetch attempt');
