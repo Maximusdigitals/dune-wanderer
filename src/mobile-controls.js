@@ -72,17 +72,17 @@ export function initMobileControls(options = {}) {
 
   // Touch wording lives here so removing this layer restores desktop copy.
   const startNote = document.querySelector('.start-note');
-  if (startNote) startNote.textContent = 'Left thumb guides the boat. Tap or hold the right side to fire. Swipe right side to look.';
+  if (startNote) startNote.textContent = 'Left thumb guides the boat. Tap or hold the right side for straight rapid fire. Swipe right side to look.';
   const controlsGrid = document.querySelector('.controls-grid');
   if (controlsGrid) {
     controlsGrid.innerHTML = `
       <span><b>Left thumb</b> Touch and drag to sail</span><span><b>Pull down</b> Brake</span>
-      <span><b>Right tap / hold</b> Aim and fire</span><span><b>Right swipe</b> Look left / right</span>
+      <span><b>Right tap / hold</b> Straight rapid fire</span><span><b>Right swipe</b> Look left / right</span>
       <span><b>Fire pot</b> Tap, then tap right side</span><span><b>Dash</b> Gust dash</span>
       <span><b>Gold button</b> Fetch / deliver</span><span><b>II</b> Pause</span>`;
   }
   const hint = document.getElementById('controls-hint');
-  if (hint) hint.innerHTML = '<b>Left</b> sail &nbsp; <b>Right tap</b> fire &nbsp; <b>Right swipe</b> look';
+  if (hint) hint.innerHTML = '<b>Left</b> sail &nbsp; <b>Right hold</b> rapid fire &nbsp; <b>Right swipe</b> look';
   const miniControls = document.querySelector('.mini-controls');
   if (miniControls) miniControls.textContent = 'Left thumb sail · Pull down brake · Right tap or hold fire · Right swipe look · Gold button fetch or deliver';
 

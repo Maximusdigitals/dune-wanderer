@@ -204,7 +204,43 @@ const results = {};
   await page.waitForTimeout(350);
   const delivered = await page.evaluate(() => ({ water: window.__DUNE_WANDERER__.player.water, quest: window.__DUNE_WANDERER__.state.questStage, xp: window.__DUNE_WANDERER__.player.xp }));
 
-  results.portrait = { startFit, before, joystickVisible, sailing, aiming, afterHold, afterFire, yawBefore, swipeTapStones, swipe, afterCancel, joystickGone, hud, fetchLabel, fetched, delivered, errors };
+  // Trap oasis: fetch attempt closes pool, then giant sandworm erupts for screenshot.
+  await page.evaluate(() => {
+    const game = window.__DUNE_WANDERER__;
+    game.player.pos.set(game.places.mirageOasis.x + 8, 4, game.places.mirageOasis.z);
+    game.player.speed = 0;
+    game.player.hp = game.player.maxHp;
+  });
+  await page.waitForFunction(() => !document.getElementById('mobile-interact').classList.contains('hidden'), null, { timeout: 10000 });
+  await page.tap('#mobile-interact');
+  const trapClosing = await page.evaluate(() => {
+    const game = window.__DUNE_WANDERER__;
+    game.simulate(0.45);
+    // Frame the closing pool: back off east of it and face west at the trap.
+    game.player.pos.set(game.places.mirageOasis.x + 17, 4, game.places.mirageOasis.z + 4);
+    game.player.heading = -Math.PI / 2 + 0.24;
+    game.player.speed = 0;
+    game.mobileControls.lookYawOffset = 0;
+    game.simulate(0.12);
+    return { state: game.mimic.state, trapVisible: game.mimic.trapGroup.visible, card: !document.getElementById('mimic-card').classList.contains('hidden') };
+  });
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: 'screenshots/trap-oasis-closing-mobile.png' });
+  const sandworm = await page.evaluate(() => {
+    const game = window.__DUNE_WANDERER__;
+    game.simulate(2.1);
+    // Far enough south that the whole towering worm fits the portrait frame.
+    game.player.pos.set(game.places.mirageOasis.x + 7, 4, game.places.mirageOasis.z + 46);
+    game.player.heading = Math.PI - 0.15;
+    game.player.speed = 0;
+    game.mobileControls.lookYawOffset = 0;
+    game.simulate(0.12);
+    return { state: game.mimic.state, name: game.mimic.name, visible: game.mimic.group.visible, height: 20.5 };
+  });
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: 'screenshots/sandworm-mobile.png' });
+
+  results.portrait = { startFit, before, joystickVisible, sailing, aiming, afterHold, afterFire, yawBefore, swipeTapStones, swipe, afterCancel, joystickGone, hud, fetchLabel, fetched, delivered, trapClosing, sandworm, errors };
   await page.close();
 }
 
@@ -257,7 +293,7 @@ if (!(moved > 2.5)) failures.push(`joystick did not move boat enough: ${moved}`)
 if (!(p.sailing.heading < p.before.heading - 0.08)) failures.push(`joystick up-right did not steer right: ${p.before.heading} -> ${p.sailing.heading}`);
 if (!p.aiming.joystickActive || !p.aiming.aiming || !p.aiming.firing || !p.aiming.aimVisible) failures.push('simultaneous joystick + tap fire failed');
 if (!(p.aiming.stones === p.before.stones - 1)) failures.push('right tap did not fire immediately on touch down');
-if (!p.aiming.aim.guideVisible || !p.aiming.aim.markerVisible) failures.push('mobile aim guide/marker not visible');
+if (p.aiming.aim.guideVisible || !p.aiming.aim.markerVisible) failures.push('mobile aim curve should be hidden and marker visible');
 if (!(p.afterHold.stones === p.aiming.stones - 1)) failures.push('holding right side did not repeat fire after reload');
 if (!(p.afterFire.stones === p.afterHold.stones)) failures.push('release added an extra shot');
 if (!p.swipe.lookSwipeActive || p.swipe.firing) failures.push('right swipe did not switch to look mode');
@@ -269,6 +305,8 @@ if (p.hud.centerCoveredBy.length) failures.push(`portrait HUD covers center: ${p
 if (p.hud.outside.length) failures.push(`portrait HUD outside viewport: ${p.hud.outside.join(', ')}`);
 if (p.fetched.water !== 100 || p.fetched.quest !== 1) failures.push('mobile fetch interaction failed');
 if (p.delivered.water !== 0 || p.delivered.quest !== 2) failures.push('mobile deliver interaction failed');
+if (p.trapClosing.state !== 'closing' || !p.trapClosing.trapVisible || !p.trapClosing.card) failures.push('trap oasis did not close on fetch attempt');
+if (p.sandworm.state !== 'chase' || !p.sandworm.visible || p.sandworm.name !== 'Giant Sandworm') failures.push('giant sandworm did not erupt and chase');
 if (results.landscape.hud.centerCoveredBy.length) failures.push(`landscape HUD covers center: ${results.landscape.hud.centerCoveredBy.join(', ')}`);
 if (results.landscape.hud.outside.length) failures.push(`landscape HUD outside viewport: ${results.landscape.hud.outside.join(', ')}`);
 if (!results.landscape.state.joystickActive) failures.push('landscape joystick did not activate');
