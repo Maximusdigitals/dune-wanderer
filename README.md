@@ -40,10 +40,11 @@ Release **W** to coast. Hold **S** to brake near an oasis, then press **E** to f
 
 Desktop keyboard and mouse is the OpenGame mode. A removable touch layer is included only so the game can be playtested on a phone:
 
-- **Left thumb:** touch anywhere on the left half; a floating pad appears there. Drag to guide the boat, pull down to brake, release and the pad disappears.
-- **Right thumb:** tap or hold the right half for immediate straight shots, like a gun. Hold for one-two rapid fire. No drag, release shot, or trajectory curve. Swipe horizontally on the right half to look left or right.
-- **Fire pot:** tap the small Fire pot button to arm the next right-side tap shot.
-- **Dash:** tap Dash, or double-tap the left side.
+- **SAIL pad, fixed bottom-left:** the only touch that steers or moves the boat. Push it up to sail, left or right to steer, pull it down to brake. Touching anywhere else never moves the boat.
+- **FIRE button, fixed bottom-right:** hold it for immediate straight shots, like a gun. Hold for one-two rapid fire. Keep holding and glide the same finger across the screen to aim while it keeps firing. No trajectory curve.
+- **Look:** drag anywhere else on the screen to look left, right, up, or down. Swipe up to look at buzzards circling overhead and aim the catapult at them. A look drag never moves the boat and never fires.
+- **Fire pot:** tap the small Fire pot button to arm the next FIRE hold shot.
+- **Dash:** tap Dash.
 - **Gold button:** appears only when fetch, deliver, or rest is available.
 - **II:** pause.
 

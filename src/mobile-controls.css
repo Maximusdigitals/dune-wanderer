@@ -24,95 +24,88 @@ body.mobile-controls-active #interact-prompt .key {
   touch-action: none;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-.mobile-zone {
+#mobile-look-layer {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 50%;
+  inset: 0;
   pointer-events: none;
   touch-action: none;
 }
-.mobile-zone-left { left: 0; }
-.mobile-zone-right { right: 0; }
-#mobile-controls.playing .mobile-zone { pointer-events: auto; }
-.mobile-joystick {
+#mobile-controls.playing #mobile-look-layer { pointer-events: auto; }
+/* Fixed SAIL pad, bottom-left. Only a touch that starts inside this
+   circle steers or moves the boat. It never appears where you touch. */
+.mobile-steer {
   position: fixed;
-  width: 118px;
-  height: 118px;
-  margin: -59px 0 0 -59px;
+  left: var(--safe-left);
+  bottom: var(--safe-bottom);
+  width: 132px;
+  height: 132px;
+  display: none;
   border-radius: 50%;
   border: 2px solid rgba(255, 248, 232, 0.72);
   background: radial-gradient(circle, rgba(255, 209, 102, 0.08), rgba(63, 38, 18, 0.24) 68%, rgba(63, 38, 18, 0.1));
   box-shadow: 0 10px 34px rgba(69, 35, 5, 0.24), inset 0 0 0 18px rgba(255, 248, 232, 0.05);
   pointer-events: none;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
-.mobile-joystick span {
+.mobile-steer.active {
+  border-color: rgba(255, 209, 102, 0.95);
+  box-shadow: 0 10px 34px rgba(69, 35, 5, 0.34), 0 0 26px rgba(255, 180, 84, 0.4), inset 0 0 0 18px rgba(255, 248, 232, 0.05);
+}
+.mobile-steer span {
   position: absolute;
   left: 50%;
-  bottom: 13px;
+  bottom: 12px;
   transform: translateX(-50%);
   color: rgba(255, 248, 232, 0.82);
   font-size: 9px;
   font-weight: 950;
   letter-spacing: 0.18em;
   text-shadow: 0 1px 8px rgba(60, 30, 0, 0.7);
+  pointer-events: none;
 }
-.mobile-joystick-knob {
+.mobile-steer-knob {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
   border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.92), rgba(255, 209, 102, 0.72) 48%, rgba(255, 140, 66, 0.62));
   border: 1px solid rgba(255, 248, 232, 0.85);
   box-shadow: 0 8px 24px rgba(69, 35, 5, 0.34);
   transform: translate(-50%, -50%);
+  pointer-events: none;
 }
-.mobile-aim { position: fixed; inset: 0; pointer-events: none; }
-.mobile-aim-line {
+#mobile-controls.playing .mobile-steer { display: block; pointer-events: auto; }
+/* Fixed FIRE button, bottom-right. Hold it to shoot; glide the same
+   finger across the screen to aim while it keeps firing. */
+.mobile-fire {
   position: fixed;
-  height: 3px;
-  border-radius: 999px;
-  background: repeating-linear-gradient(90deg, rgba(255, 209, 102, 0.95) 0 8px, transparent 8px 14px);
-  transform-origin: 0 50%;
-  filter: drop-shadow(0 2px 6px rgba(69, 35, 5, 0.55));
-}
-.mobile-aim-anchor,
-.mobile-aim-knob {
-  position: fixed;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-.mobile-aim-anchor {
-  width: 34px;
-  height: 34px;
-  border: 2px solid rgba(255, 209, 102, 0.95);
-  background: rgba(255, 140, 66, 0.18);
-  box-shadow: 0 0 22px rgba(255, 180, 84, 0.55);
-}
-.mobile-aim-knob {
+  right: var(--safe-right);
+  bottom: var(--safe-bottom);
+  width: 96px;
+  height: 96px;
   display: none;
-  width: 52px;
-  height: 52px;
+  border-radius: 50%;
   border: 2px solid rgba(255, 248, 232, 0.9);
-  background: radial-gradient(circle, rgba(255, 93, 93, 0.5), rgba(63, 38, 18, 0.34));
-  box-shadow: 0 10px 30px rgba(69, 35, 5, 0.34);
-}
-.mobile-aim-power {
-  position: fixed;
-  transform: translateX(-50%);
-  padding: 5px 9px;
-  border-radius: 999px;
-  background: rgba(63, 38, 18, 0.58);
-  border: 1px solid rgba(255, 224, 166, 0.42);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 93, 93, 0.85), rgba(180, 40, 20, 0.78) 60%, rgba(63, 38, 18, 0.6));
   color: #fff8e8;
-  font-size: 10px;
+  font-size: 15px;
   font-weight: 950;
-  letter-spacing: 0.12em;
-  white-space: nowrap;
-  backdrop-filter: blur(5px);
+  letter-spacing: 0.1em;
+  text-shadow: 0 1px 8px rgba(60, 30, 0, 0.7);
+  box-shadow: 0 10px 30px rgba(69, 35, 5, 0.34), 0 0 22px rgba(255, 93, 93, 0.35);
+  pointer-events: none;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
 }
+.mobile-fire.firing {
+  background: radial-gradient(circle at 35% 30%, rgba(255, 209, 102, 0.95), rgba(255, 140, 66, 0.9) 60%, rgba(180, 40, 20, 0.8));
+  color: #351b03;
+  text-shadow: none;
+}
+#mobile-controls.playing .mobile-fire { display: grid; place-items: center; pointer-events: auto; }
 .mobile-button {
   position: fixed;
   z-index: 7;
@@ -142,7 +135,7 @@ body.mobile-controls-active #interact-prompt .key {
 }
 .mobile-dash,
 .mobile-fire-pot {
-  right: calc(var(--safe-right) + 74px);
+  right: calc(var(--safe-right) + 104px);
   width: 62px;
   height: 48px;
   border-radius: 999px;
@@ -151,7 +144,7 @@ body.mobile-controls-active #interact-prompt .key {
   text-align: center;
 }
 .mobile-dash { bottom: var(--safe-bottom); }
-.mobile-fire-pot { bottom: calc(var(--safe-bottom) + 56px); }
+.mobile-fire-pot { right: var(--safe-right); bottom: calc(var(--safe-bottom) + 104px); }
 .mobile-fire-pot.armed {
   background: rgba(255, 140, 66, 0.72);
   color: #351b03;
@@ -160,7 +153,7 @@ body.mobile-controls-active #interact-prompt .key {
 .mobile-dash.cooling { opacity: 0.45; }
 .mobile-interact {
   right: var(--safe-right);
-  bottom: calc(var(--safe-bottom) + 118px);
+  bottom: calc(var(--safe-bottom) + 160px);
   min-width: 112px;
   max-width: 150px;
   min-height: 52px;
@@ -186,7 +179,7 @@ body.mobile-controls-active #quest-log { top: calc(var(--safe-top) + 154px); wid
 body.mobile-controls-active #quest-card h2 { font-size: 15px; }
 body.mobile-controls-active #quest-card p { font-size: 10.5px; }
 body.mobile-controls-active #compass { display: none; }
-body.mobile-controls-active #speed-card { min-width: 76px; padding: 6px 8px; }
+body.mobile-controls-active #speed-card { min-width: 76px; padding: 6px 8px; bottom: calc(var(--safe-bottom) + 140px); }
 body.mobile-controls-active #speed-card > div:first-child { font-size: 20px; }
 body.mobile-controls-active #wind-label,
 body.mobile-controls-active #air-label { font-size: 8.5px; }
@@ -258,10 +251,12 @@ body.mobile-controls-active .menu-card {
   body.mobile-controls-active #player-card,
   body.mobile-controls-active #quest-card { width: 132px; }
   body.mobile-controls-active #minimap { width: 56px; height: 56px; }
+  body.mobile-controls-active .mobile-steer { width: 112px; height: 112px; }
+  body.mobile-controls-active .mobile-fire { width: 84px; height: 84px; font-size: 13px; }
   body.mobile-controls-active .mobile-dash,
-  body.mobile-controls-active .mobile-fire-pot { right: calc(var(--safe-right) + 64px); width: 56px; height: 42px; }
-  body.mobile-controls-active .mobile-fire-pot { bottom: calc(var(--safe-bottom) + 48px); }
-  body.mobile-controls-active .mobile-interact { bottom: calc(var(--safe-bottom) + 98px); min-height: 46px; }
+  body.mobile-controls-active .mobile-fire-pot { right: calc(var(--safe-right) + 92px); width: 56px; height: 42px; }
+  body.mobile-controls-active .mobile-fire-pot { right: var(--safe-right); bottom: calc(var(--safe-bottom) + 92px); }
+  body.mobile-controls-active .mobile-interact { bottom: calc(var(--safe-bottom) + 142px); min-height: 46px; }
   body.mobile-controls-active #toast { bottom: var(--safe-bottom); width: min(380px, 44vw); }
   body.mobile-controls-active .menu-card { padding: 16px 20px; }
   body.mobile-controls-active .menu-card h2 { font-size: 30px; }

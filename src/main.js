@@ -1948,7 +1948,7 @@ function interact() {
   }
   const oasis = OASES.find((entry) => entry.id === target.id);
   if (oasis) {
-    if (player.speed > 8) { showToast(mobileControls?.enabled ? 'Too fast. Pull the left pad down to brake at the water edge.' : 'Too fast. Hold S to brake, then press E at the water edge.', 3); return; }
+    if (player.speed > 8) { showToast(mobileControls?.enabled ? 'Too fast. Pull the SAIL pad down to brake at the water edge.' : 'Too fast. Hold S to brake, then press E at the water edge.', 3); return; }
     if (oasis.trap && !mimic?.dead) { triggerMimic(); return; }
     player.water = player.waterCapacity;
     healPlayer(oasis.id === 'sunOasis' ? 32 : 24);
@@ -2323,16 +2323,15 @@ function updatePlayer(dt) {
   player.catapultArm.rotation.x = lerp(player.catapultArm.rotation.x, armTarget, 1 - Math.pow(0.000001, dt));
   player.loadedStone.visible = player.reload <= 0.08 && player.stones > 0;
 
-  // FIRST-PERSON CAMERA. The camera sits at the wanderer's eye height on
-  // the board and looks along the board heading plus the free-look offset
-  // (desktop mouse or mobile swipe). The eye is offset to the open side of
-  // the mast (board +x, screen-left) so the sail stays right of the aim
-  // line and the crosshair looks over open desert; the mast, sail, ropes
-  // and board edges stay in the frame. The head meshes are hidden because
-  // the camera is at head height. Roll leans with steering, bob is subtle.
+  // FIRST-PERSON CAMERA. The sail is hidden while playing: in first
+  // person it filled the screen and blocked the view. The thin mast, boom,
+  // ropes and board edges stay in the frame for steering feedback.
+  // The head meshes are hidden because the camera is at head height.
+  // Roll leans with steering, bob is subtle.
+  player.sail.visible = false;
   for (const m of player.headMeshes || []) m.visible = false;
   const lookOffset = (mobileControls?.enabled ? (mobileControls.lookYawOffset || 0) : 0) + fpLookYaw;
-  const lookPitch = clamp(fpPitch + (mobileControls?.enabled ? (mobileControls.lookPitchOffset || 0) : 0), -0.55, 0.5);
+  const lookPitch = clamp(fpPitch + (mobileControls?.enabled ? (mobileControls.lookPitchOffset || 0) : 0), -0.85, 1.25);
   cameraYaw = Math.atan2(Math.sin(player.heading + lookOffset), Math.cos(player.heading + lookOffset));
   const eyeLocal = { x: 0.35, y: 2.32, z: -0.3 };
   // The eye rides on the tilting board: apply the bank and terrain pitch
@@ -2368,10 +2367,8 @@ function updatePlayer(dt) {
     Math.cos(cameraYaw) * Math.cos(lookPitch),
   );
   camera.lookAt(eye.clone().addScaledVector(viewDir, 10));
-  // Roll with the board's bank: your head is on the board, so the mast and
-  // sail stay fixed in the frame and the horizon rolls instead. Without
-  // this, a hard turn swings the sail across the crosshair. The old small
-  // steer-only lean is replaced by the real bank angle.
+  // Roll with the board's bank: your head is on the board, so the mast
+  // stays fixed in the frame and the horizon rolls instead.
   camera.rotateZ(player.tilt.rotation.z);
 
   $('speed-value').textContent = Math.round(Math.abs(player.speed) * 3.6);
@@ -2846,7 +2843,7 @@ function startGame() {
   $('pause-screen').classList.add('hidden');
   $('hud').classList.remove('hidden');
   $('crosshair').classList.remove('hidden');
-  showToast(mobileControls?.enabled ? '<strong>Left thumb pulls the rope.</strong> Hold right side to fire, swipe it to look around. Follow the gold marker to Sun Oasis.' : '<strong>Click to lock the mouse.</strong> Hold mouse or Space to fire, move mouse to look. Hold W to sail, A/D steer, S brake.', 5);
+  showToast(mobileControls?.enabled ? '<strong>SAIL pad steers.</strong> Hold FIRE to shoot, drag it to aim, drag anywhere else to look. Follow the gold marker to Sun Oasis.' : '<strong>Click to lock the mouse.</strong> Hold mouse or Space to fire, move mouse to look. Hold W to sail, A/D steer, S brake.', 5);
   showLocation('Wanderer Camp');
   state.discovered.add('Wanderer Camp');
   updateHud();
@@ -2924,10 +2921,10 @@ window.addEventListener('mousemove', (event) => {
   // it, dragging while firing looks around. The crosshair stays centred.
   if (document.pointerLockElement === renderer.domElement) {
     fpLookYaw = clamp(fpLookYaw - (event.movementX || 0) * 0.0023, -1.35, 1.35);
-    fpPitch = clamp(fpPitch - (event.movementY || 0) * 0.0023, -0.55, 0.5);
+    fpPitch = clamp(fpPitch - (event.movementY || 0) * 0.0023, -0.85, 1.25);
   } else if (heldFire !== null) {
     fpLookYaw = clamp(fpLookYaw - (event.movementX || 0) * 0.003, -1.35, 1.35);
-    fpPitch = clamp(fpPitch - (event.movementY || 0) * 0.003, -0.55, 0.5);
+    fpPitch = clamp(fpPitch - (event.movementY || 0) * 0.003, -0.85, 1.25);
   }
 });
 window.addEventListener('mousedown', (event) => {
@@ -3016,7 +3013,9 @@ function animate() {
   }
 
   if (state.mode === 'start') {
-    // Start screen is the only third-person orbit view, so the head is shown.
+    // Start screen is the only third-person orbit view, so the head and
+    // sail are shown. The sail is hidden again once play starts.
+    player.sail.visible = true;
     for (const m of player.headMeshes || []) m.visible = true;
     const a = state.time * 0.12;
     camera.position.set(player.pos.x + Math.sin(a) * 17, player.pos.y + 7.2, player.pos.z + Math.cos(a) * 17);
@@ -3030,11 +3029,11 @@ function animate() {
     // First-minute staged prompts: the start screen alone was not enough.
     if (!campHintShown && playTime > 14 && Math.abs(player.speed) < 3 && Math.hypot(player.pos.x - PLACES.camp.x, player.pos.z - PLACES.camp.z) < 16) {
       campHintShown = true;
-      showToast(mobileControls?.enabled ? '<strong>Still at camp?</strong> Push the left pad up to catch the wind, then follow the gold marker.' : '<strong>Still at camp?</strong> Hold W to catch the wind, then follow the gold marker to Sun Oasis.', 5);
+      showToast(mobileControls?.enabled ? '<strong>Still at camp?</strong> Push the SAIL pad up to catch the wind, then follow the gold marker.' : '<strong>Still at camp?</strong> Hold W to catch the wind, then follow the gold marker to Sun Oasis.', 5);
     }
     if (!brakeHintShown && state.questStage === 0 && Math.abs(player.speed) > 12 && Math.hypot(player.pos.x - PLACES.sunOasis.x, player.pos.z - PLACES.sunOasis.z) < 42) {
       brakeHintShown = true;
-      showToast(mobileControls?.enabled ? '<strong>Water ahead.</strong> Pull the left pad down to brake, then tap the water prompt.' : '<strong>Water ahead.</strong> Hold S to brake, then press E at the water edge.', 5);
+      showToast(mobileControls?.enabled ? '<strong>Water ahead.</strong> Pull the SAIL pad down to brake, then tap the water prompt.' : '<strong>Water ahead.</strong> Hold S to brake, then press E at the water edge.', 5);
     }
     updatePlayer(dt);
     updateProjectiles(dt);
@@ -3059,6 +3058,7 @@ function animate() {
     updateParticles(dt);
     updateObjectiveMarker();
     if (state.mode === 'dead') {
+      player.sail.visible = true;
       player.tilt.rotation.z = lerp(player.tilt.rotation.z, 1.25, 1 - Math.pow(0.01, dt));
       camera.position.lerp(player.pos.clone().add(new THREE.Vector3(8, 6, 10)), 1 - Math.pow(0.01, dt));
       camera.lookAt(player.pos.x, player.pos.y + 1.4, player.pos.z);
@@ -3139,8 +3139,8 @@ function init() {
     shooting: { stoneSpeed: SHOT_SPEED, firePotSpeed: FIRE_POT_SPEED, stoneReload: STONE_RELOAD, firePotReload: FIRE_POT_RELOAD, gravity: 0 },
     oases: OASES.map((oasis) => ({ id: oasis.id, name: oasis.place.name, trap: oasis.trap, x: oasis.place.x, z: oasis.place.z })),
     getCameraYaw: () => cameraYaw,
-    getCameraPitch: () => clamp(fpPitch + (mobileControls?.enabled ? (mobileControls.lookPitchOffset || 0) : 0), -0.55, 0.5),
-    getView: () => ({ mode: 'first-person', yaw: cameraYaw, pitch: clamp(fpPitch + (mobileControls?.enabled ? (mobileControls.lookPitchOffset || 0) : 0), -0.55, 0.5), eyeHeight: 2.32 }),
+    getCameraPitch: () => clamp(fpPitch + (mobileControls?.enabled ? (mobileControls.lookPitchOffset || 0) : 0), -0.85, 1.25),
+    getView: () => ({ mode: 'first-person', yaw: cameraYaw, pitch: clamp(fpPitch + (mobileControls?.enabled ? (mobileControls.lookPitchOffset || 0) : 0), -0.85, 1.25), eyeHeight: 2.32 }),
     cactusSummary: () => ({ total: cacti.length, shooters: cacti.filter((c) => c.shooter).length, range: 22 }),
   };
   animate();

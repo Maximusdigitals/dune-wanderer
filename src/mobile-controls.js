@@ -6,6 +6,15 @@
 //
 // Kill switch: ?mobileControls=0 disables it, ?mobileControls=1 forces it.
 // By default it auto-enables only on coarse-pointer touch devices.
+//
+// Fixed-button layout (first person, COD style):
+// - SAIL pad, fixed bottom-left: the ONLY touch that steers or moves the
+//   boat. Push up to sail, left/right to steer, pull down to brake.
+// - FIRE button, fixed bottom-right: hold it for rapid fire. Keep holding
+//   and glide your finger across the screen to aim while firing.
+// - Everywhere else is look only: drag to turn your head, up to look at
+//   buzzards overhead, down to see the board and water. A look drag never
+//   moves the boat and never fires.
 import './mobile-controls.css';
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
@@ -27,8 +36,8 @@ export function initMobileControls(options = {}) {
     aiming: false,
     firing: false,
     aimHold: false,
-    aimScreenX: 0.72,
-    aimScreenY: 0.42,
+    aimScreenX: 0.5,
+    aimScreenY: 0.5,
     lookYawOffset: 0,
     lookPitchOffset: 0,
     lookSwipeActive: false,
@@ -43,15 +52,9 @@ export function initMobileControls(options = {}) {
   const root = document.createElement('div');
   root.id = 'mobile-controls';
   root.innerHTML = `
-    <div class="mobile-zone mobile-zone-left" aria-label="Left touch pad area"></div>
-    <div class="mobile-zone mobile-zone-right" aria-label="Right aim area"></div>
-    <div id="mobile-joystick" class="mobile-joystick hidden"><div class="mobile-joystick-knob"></div><span>SAIL</span></div>
-    <div id="mobile-aim" class="mobile-aim hidden">
-      <div class="mobile-aim-line"></div>
-      <div class="mobile-aim-anchor"></div>
-      <div class="mobile-aim-knob"></div>
-      <div class="mobile-aim-power">FIRE</div>
-    </div>
+    <div id="mobile-look-layer" aria-label="Look area: drag anywhere here to look around"></div>
+    <div id="mobile-steer" class="mobile-steer" aria-label="SAIL pad: push up to sail, left and right to steer, down to brake"><div class="mobile-steer-knob"></div><span>SAIL</span></div>
+    <button id="mobile-fire" class="mobile-fire" type="button" aria-label="Fire: hold to shoot, drag to aim while firing">FIRE</button>
     <button id="mobile-quest-log" class="mobile-button mobile-quest-log" type="button" aria-label="Quest log">Quests</button>
     <button id="mobile-pause" class="mobile-button mobile-pause" type="button" aria-label="Pause">II</button>
     <button id="mobile-interact" class="mobile-button mobile-interact hidden" type="button">Fetch water</button>
@@ -60,13 +63,10 @@ export function initMobileControls(options = {}) {
   `;
   document.getElementById('game-shell').appendChild(root);
 
-  const joystickEl = root.querySelector('#mobile-joystick');
-  const joystickKnob = root.querySelector('.mobile-joystick-knob');
-  const aimEl = root.querySelector('#mobile-aim');
-  const aimLine = root.querySelector('.mobile-aim-line');
-  const aimAnchor = root.querySelector('.mobile-aim-anchor');
-  const aimKnob = root.querySelector('.mobile-aim-knob');
-  const aimPowerEl = root.querySelector('.mobile-aim-power');
+  const lookLayer = root.querySelector('#mobile-look-layer');
+  const steerEl = root.querySelector('#mobile-steer');
+  const steerKnob = root.querySelector('.mobile-steer-knob');
+  const fireButton = root.querySelector('#mobile-fire');
   const pauseButton = root.querySelector('#mobile-pause');
   const questLogButton = root.querySelector('#mobile-quest-log');
   const interactButton = root.querySelector('#mobile-interact');
@@ -75,50 +75,85 @@ export function initMobileControls(options = {}) {
 
   // Touch wording lives here so removing this layer restores desktop copy.
   const startNote = document.querySelector('.start-note');
-  if (startNote) startNote.textContent = 'Left thumb pulls the rope to turn the sail. Hold the right side for straight rapid fire. Swipe right side to look around.';
+  if (startNote) startNote.textContent = 'SAIL pad bottom-left steers the boat. Hold FIRE bottom-right to shoot and drag it to aim. Drag anywhere else to look around, up at buzzards overhead.';
   const controlsGrid = document.querySelector('.controls-grid');
   if (controlsGrid) {
     controlsGrid.innerHTML = `
-      <span><b>Left thumb</b> Pull the rope to turn</span><span><b>Push up</b> Sail faster</span>
-      <span><b>Pull down</b> Brake</span><span><b>Right hold</b> Straight rapid fire</span>
-      <span><b>Right swipe</b> Look left, right, up, down</span><span><b>Fire pot</b> Tap, then tap right side</span>
+      <span><b>SAIL pad</b> Push up to sail</span><span><b>SAIL pad</b> Left / right to steer</span>
+      <span><b>SAIL pad</b> Pull down to brake</span><span><b>FIRE hold</b> Straight rapid fire</span>
+      <span><b>FIRE drag</b> Glide to aim while firing</span><span><b>Drag screen</b> Look left, right, up, down</span>
       <span><b>Gold button</b> Fetch / deliver</span><span><b>II</b> Pause</span>`;
   }
   const hint = document.getElementById('controls-hint');
-  if (hint) hint.innerHTML = '<b>Left</b> pull rope to turn &nbsp; <b>Right hold</b> rapid fire &nbsp; <b>Right swipe</b> look';
+  if (hint) hint.innerHTML = '<b>SAIL pad</b> steer &nbsp; <b>FIRE hold</b> shoot, drag to aim &nbsp; <b>Drag screen</b> look';
   const miniControls = document.querySelector('.mini-controls');
-  if (miniControls) miniControls.textContent = 'Left thumb pull rope to turn · Push up sail · Pull down brake · Right hold fire · Right swipe look · Gold button fetch or deliver';
+  if (miniControls) miniControls.textContent = 'SAIL pad steers · FIRE hold shoots, drag to aim · Drag anywhere else to look · Gold button fetch or deliver';
 
-  let joystickPointerId = null;
-  let joystickStart = null;
-  let aimPointerId = null;
-  let aimStart = null;
-  let aimCurrent = null;
-  let aimLastX = 0;
-  let aimLastY = 0;
+  let steerPointerId = null;
+  let lookPointerId = null;
+  let lookLastX = 0;
+  let lookLastY = 0;
+  let firePointerId = null;
+  let fireLastX = 0;
+  let fireLastY = 0;
   let lastHoldFireAt = 0;
-  let lastLeftTap = { time: 0, x: 0, y: 0 };
 
   const isPlaying = () => options.getMode?.() === 'playing';
 
-  function resetJoystick() {
-    joystickPointerId = null;
-    joystickStart = null;
+  function steerCenter() {
+    const r = steerEl.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }
+  function resetSteer() {
+    steerPointerId = null;
     state.joystickActive = false;
     state.moveX = 0;
     state.moveY = 0;
     state.moveMagnitude = 0;
-    joystickEl.classList.add('hidden');
+    steerKnob.style.transform = 'translate(-50%, -50%)';
+    steerEl.classList.remove('active');
   }
-  function resetAim() {
-    aimPointerId = null;
-    aimStart = null;
-    aimCurrent = null;
+  function updateSteer(clientX, clientY) {
+    const center = steerCenter();
+    let dx = clientX - center.x;
+    let dy = clientY - center.y;
+    const len = Math.hypot(dx, dy);
+    const radius = 54;
+    if (len > radius) {
+      dx = dx / len * radius;
+      dy = dy / len * radius;
+    }
+    const rawX = dx / radius;
+    const rawY = dy / radius;
+    const magnitude = clamp(Math.hypot(rawX, rawY), 0, 1);
+    if (magnitude < 0.14) {
+      state.moveX = 0;
+      state.moveY = 0;
+      state.moveMagnitude = 0;
+    } else {
+      const scaled = (magnitude - 0.14) / 0.86;
+      state.moveX = rawX / magnitude * scaled;
+      state.moveY = rawY / magnitude * scaled;
+      state.moveMagnitude = scaled;
+    }
+    steerKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+  }
+  function resetLook() {
+    lookPointerId = null;
+  }
+  function resetFire() {
+    firePointerId = null;
     state.aiming = false;
     state.firing = false;
     state.aimHold = false;
-    state.lookSwipeActive = false;
-    aimEl.classList.add('hidden');
+    fireButton.classList.remove('firing');
+  }
+  function applyLookDelta(deltaX, deltaY) {
+    // Drag right turns the head right, drag up looks up. Pitch is wide
+    // enough to track buzzards circling overhead and low enough to see
+    // the board and water at your feet.
+    state.lookYawOffset = clamp(state.lookYawOffset - deltaX * 0.0052, -1.35, 1.35);
+    state.lookPitchOffset = clamp(state.lookPitchOffset - deltaY * 0.0048, -0.85, 1.25);
   }
   function tryFire() {
     if (!isPlaying()) return false;
@@ -136,119 +171,77 @@ export function initMobileControls(options = {}) {
     }
     return !!fired;
   }
-  function updateJoystickVisual(dx, dy) {
-    joystickKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-  }
-  function updateAimVisual() {
-    if (!aimCurrent) return;
-    aimAnchor.style.left = `${aimCurrent.x}px`;
-    aimAnchor.style.top = `${aimCurrent.y}px`;
-    aimKnob.style.left = `${aimCurrent.x}px`;
-    aimKnob.style.top = `${aimCurrent.y}px`;
-    aimLine.style.display = 'none';
-    aimPowerEl.style.left = `${aimCurrent.x}px`;
-    aimPowerEl.style.top = `${aimCurrent.y - 42}px`;
-    aimPowerEl.textContent = state.lookSwipeActive ? 'LOOK' : 'FIRE';
-  }
-  function setAimFromTouch() {
-    if (!aimCurrent) return;
-    state.aimScreenX = clamp(aimCurrent.x / window.innerWidth, 0.02, 0.98);
-    state.aimScreenY = clamp(aimCurrent.y / window.innerHeight, 0.02, 0.98);
-    updateAimVisual();
-  }
 
-  root.addEventListener('pointerdown', (event) => {
-    if (!isPlaying()) return;
-    if (event.target.closest('button')) return;
+  // LOOK: the whole screen outside the fixed buttons. One finger only;
+  // a look drag never moves the boat and never fires.
+  lookLayer.addEventListener('pointerdown', (event) => {
+    if (!isPlaying() || lookPointerId !== null) return;
     event.preventDefault();
-    const x = event.clientX;
-    const y = event.clientY;
-    try { root.setPointerCapture(event.pointerId); } catch { /* synthetic test events may not capture */ }
-    if (x < window.innerWidth / 2 && joystickPointerId === null) {
-      const now = performance.now();
-      if (now - lastLeftTap.time < 340 && Math.hypot(x - lastLeftTap.x, y - lastLeftTap.y) < 70) options.onDash?.();
-      lastLeftTap = { time: now, x, y };
-      joystickPointerId = event.pointerId;
-      joystickStart = { x, y };
-      state.joystickActive = true;
-      joystickEl.style.left = `${x}px`;
-      joystickEl.style.top = `${y}px`;
-      joystickEl.classList.remove('hidden');
-      updateJoystickVisual(0, 0);
-    } else if (x >= window.innerWidth / 2 && aimPointerId === null) {
-      aimPointerId = event.pointerId;
-      aimStart = { x, y };
-      aimCurrent = { x, y };
-      aimLastX = x;
-      aimLastY = y;
-      state.aiming = true;
-      state.firing = true;
-      state.lookSwipeActive = false;
-      aimEl.classList.remove('hidden');
-      setAimFromTouch();
-      tryFire();
-    }
+    lookPointerId = event.pointerId;
+    lookLastX = event.clientX;
+    lookLastY = event.clientY;
+    try { lookLayer.setPointerCapture(event.pointerId); } catch { /* synthetic test events may not capture */ }
   }, { passive: false });
-
+  // Moves and releases are routed on the root by pointer id, not on the
+  // element the touch started on: a finger gliding off the FIRE button
+  // (or off the SAIL pad) keeps aiming / steering instead of dropping,
+  // and synthetic headless events that cannot capture still route.
   root.addEventListener('pointermove', (event) => {
-    if (event.pointerId === joystickPointerId && joystickStart) {
+    if (event.pointerId === lookPointerId) {
       event.preventDefault();
-      let dx = event.clientX - joystickStart.x;
-      let dy = event.clientY - joystickStart.y;
-      const len = Math.hypot(dx, dy);
-      const radius = 54;
-      if (len > radius) {
-        dx = dx / len * radius;
-        dy = dy / len * radius;
-      }
-      const rawX = dx / radius;
-      const rawY = dy / radius;
-      const magnitude = clamp(Math.hypot(rawX, rawY), 0, 1);
-      if (magnitude < 0.14) {
-        state.moveX = 0;
-        state.moveY = 0;
-        state.moveMagnitude = 0;
-      } else {
-        const scaled = (magnitude - 0.14) / 0.86;
-        state.moveX = rawX / magnitude * scaled;
-        state.moveY = rawY / magnitude * scaled;
-        state.moveMagnitude = scaled;
-      }
-      updateJoystickVisual(dx, dy);
+      applyLookDelta(event.clientX - lookLastX, event.clientY - lookLastY);
+      lookLastX = event.clientX;
+      lookLastY = event.clientY;
     }
-    if (event.pointerId === aimPointerId && aimStart) {
+    if (event.pointerId === steerPointerId) {
       event.preventDefault();
-      const dxTotal = event.clientX - aimStart.x;
-      const dyTotal = event.clientY - aimStart.y;
-      // A real swipe in any direction switches this touch from firing to
-      // looking, so the player can sweep the view around and then tap again
-      // to fire from the new aim. Firing stays off while looking.
-      if (!state.lookSwipeActive && Math.hypot(dxTotal, dyTotal) > 30) {
-        state.lookSwipeActive = true;
-        state.firing = false;
-      }
-      if (state.lookSwipeActive) {
-        const deltaX = event.clientX - aimLastX;
-        const deltaY = event.clientY - aimLastY;
-        state.lookYawOffset = clamp(state.lookYawOffset - deltaX * 0.0048, -1.15, 1.15);
-        state.lookPitchOffset = clamp(state.lookPitchOffset - deltaY * 0.0038, -0.55, 0.5);
-      }
-      aimLastX = event.clientX;
-      aimLastY = event.clientY;
-      aimCurrent = { x: event.clientX, y: event.clientY };
-      setAimFromTouch();
+      updateSteer(event.clientX, event.clientY);
+    }
+    if (event.pointerId === firePointerId) {
+      event.preventDefault();
+      applyLookDelta(event.clientX - fireLastX, event.clientY - fireLastY);
+      fireLastX = event.clientX;
+      fireLastY = event.clientY;
     }
   }, { passive: false });
+  root.addEventListener('pointerup', (event) => {
+    if (event.pointerId === lookPointerId) resetLook();
+    if (event.pointerId === steerPointerId) resetSteer();
+    if (event.pointerId === firePointerId) resetFire();
+  }, { passive: false });
+  root.addEventListener('pointercancel', (event) => {
+    if (event.pointerId === lookPointerId) resetLook();
+    if (event.pointerId === steerPointerId) resetSteer();
+    if (event.pointerId === firePointerId) resetFire();
+  }, { passive: false });
 
-  function endPointer(event, cancelled = false) {
-    if (event.pointerId === joystickPointerId) resetJoystick();
-    if (event.pointerId === aimPointerId) {
-      // Tap/hold already fired on touch down. Release never adds a shot.
-      resetAim();
-    }
-  }
-  root.addEventListener('pointerup', (event) => endPointer(event, false), { passive: false });
-  root.addEventListener('pointercancel', (event) => endPointer(event, true), { passive: false });
+  // SAIL: fixed pad only. A touch that starts anywhere else never
+  // reaches this handler, so it cannot steer or move the boat.
+  steerEl.addEventListener('pointerdown', (event) => {
+    if (!isPlaying() || steerPointerId !== null) return;
+    event.preventDefault();
+    steerPointerId = event.pointerId;
+    state.joystickActive = true;
+    steerEl.classList.add('active');
+    try { steerEl.setPointerCapture(event.pointerId); } catch { /* synthetic test events may not capture */ }
+    updateSteer(event.clientX, event.clientY);
+  }, { passive: false });
+
+  // FIRE: fixed button only. Hold it for rapid fire, then glide the same
+  // finger across the screen to aim while it keeps firing. Capture keeps
+  // the touch on this button even after it leaves the button's box.
+  fireButton.addEventListener('pointerdown', (event) => {
+    if (!isPlaying() || firePointerId !== null) return;
+    event.preventDefault();
+    firePointerId = event.pointerId;
+    fireLastX = event.clientX;
+    fireLastY = event.clientY;
+    state.aiming = true;
+    state.firing = true;
+    fireButton.classList.add('firing');
+    try { fireButton.setPointerCapture(event.pointerId); } catch { /* synthetic test events may not capture */ }
+    tryFire();
+  }, { passive: false });
 
   for (const button of [pauseButton, questLogButton, interactButton, firePotButton, dashButton]) {
     button.addEventListener('pointerdown', (event) => event.stopPropagation());
@@ -271,10 +264,13 @@ export function initMobileControls(options = {}) {
     const playing = isPlaying();
     root.classList.toggle('playing', playing);
     if (!playing) {
-      if (joystickPointerId !== null) resetJoystick();
-      if (aimPointerId !== null) resetAim();
+      if (steerPointerId !== null) resetSteer();
+      if (lookPointerId !== null) resetLook();
+      if (firePointerId !== null) resetFire();
     }
-    if (playing && state.firing && !state.lookSwipeActive && performance.now() - lastHoldFireAt > 140) tryFire();
+    // Hold-to-fire repeats while the FIRE button is held, including
+    // while the finger glides across the screen to aim.
+    if (playing && state.firing && performance.now() - lastHoldFireAt > 140) tryFire();
     const label = playing ? options.getInteractLabel?.() : '';
     interactButton.classList.toggle('hidden', !label);
     if (label) interactButton.textContent = label;
