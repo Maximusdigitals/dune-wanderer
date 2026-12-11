@@ -13,7 +13,6 @@ body.mobile-controls-active #game-canvas canvas {
   height: 100dvh;
   touch-action: none;
 }
-body.mobile-controls-active #crosshair,
 body.mobile-controls-active #interact-prompt .key {
   display: none !important;
 }

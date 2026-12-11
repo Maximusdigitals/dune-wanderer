@@ -30,6 +30,7 @@ export function initMobileControls(options = {}) {
     aimScreenX: 0.72,
     aimScreenY: 0.42,
     lookYawOffset: 0,
+    lookPitchOffset: 0,
     lookSwipeActive: false,
     shotsFired: 0,
     nextFirePot: false,
@@ -74,19 +75,19 @@ export function initMobileControls(options = {}) {
 
   // Touch wording lives here so removing this layer restores desktop copy.
   const startNote = document.querySelector('.start-note');
-  if (startNote) startNote.textContent = 'Left thumb guides the boat. Tap or hold the right side for straight rapid fire. Swipe right side to look.';
+  if (startNote) startNote.textContent = 'Left thumb pulls the rope to turn the sail. Hold the right side for straight rapid fire. Swipe right side to look around.';
   const controlsGrid = document.querySelector('.controls-grid');
   if (controlsGrid) {
     controlsGrid.innerHTML = `
-      <span><b>Left thumb</b> Touch and drag to sail</span><span><b>Pull down</b> Brake</span>
-      <span><b>Right tap / hold</b> Straight rapid fire</span><span><b>Right swipe</b> Look left / right</span>
-      <span><b>Fire pot</b> Tap, then tap right side</span><span><b>Dash</b> Gust dash</span>
+      <span><b>Left thumb</b> Pull the rope to turn</span><span><b>Push up</b> Sail faster</span>
+      <span><b>Pull down</b> Brake</span><span><b>Right hold</b> Straight rapid fire</span>
+      <span><b>Right swipe</b> Look left, right, up, down</span><span><b>Fire pot</b> Tap, then tap right side</span>
       <span><b>Gold button</b> Fetch / deliver</span><span><b>II</b> Pause</span>`;
   }
   const hint = document.getElementById('controls-hint');
-  if (hint) hint.innerHTML = '<b>Left</b> sail &nbsp; <b>Right hold</b> rapid fire &nbsp; <b>Quests</b> stats and missions';
+  if (hint) hint.innerHTML = '<b>Left</b> pull rope to turn &nbsp; <b>Right hold</b> rapid fire &nbsp; <b>Right swipe</b> look';
   const miniControls = document.querySelector('.mini-controls');
-  if (miniControls) miniControls.textContent = 'Left thumb sail · Pull down brake · Right tap or hold fire · Right swipe look · Gold button fetch or deliver';
+  if (miniControls) miniControls.textContent = 'Left thumb pull rope to turn · Push up sail · Pull down brake · Right hold fire · Right swipe look · Gold button fetch or deliver';
 
   let joystickPointerId = null;
   let joystickStart = null;
@@ -94,6 +95,7 @@ export function initMobileControls(options = {}) {
   let aimStart = null;
   let aimCurrent = null;
   let aimLastX = 0;
+  let aimLastY = 0;
   let lastHoldFireAt = 0;
   let lastLeftTap = { time: 0, x: 0, y: 0 };
 
@@ -178,6 +180,7 @@ export function initMobileControls(options = {}) {
       aimStart = { x, y };
       aimCurrent = { x, y };
       aimLastX = x;
+      aimLastY = y;
       state.aiming = true;
       state.firing = true;
       state.lookSwipeActive = false;
@@ -217,15 +220,21 @@ export function initMobileControls(options = {}) {
       event.preventDefault();
       const dxTotal = event.clientX - aimStart.x;
       const dyTotal = event.clientY - aimStart.y;
-      if (!state.lookSwipeActive && Math.abs(dxTotal) > 30 && Math.abs(dxTotal) > Math.abs(dyTotal) * 1.15) {
+      // A real swipe in any direction switches this touch from firing to
+      // looking, so the player can sweep the view around and then tap again
+      // to fire from the new aim. Firing stays off while looking.
+      if (!state.lookSwipeActive && Math.hypot(dxTotal, dyTotal) > 30) {
         state.lookSwipeActive = true;
         state.firing = false;
       }
       if (state.lookSwipeActive) {
         const deltaX = event.clientX - aimLastX;
+        const deltaY = event.clientY - aimLastY;
         state.lookYawOffset = clamp(state.lookYawOffset - deltaX * 0.0048, -1.15, 1.15);
+        state.lookPitchOffset = clamp(state.lookPitchOffset - deltaY * 0.0038, -0.55, 0.5);
       }
       aimLastX = event.clientX;
+      aimLastY = event.clientY;
       aimCurrent = { x: event.clientX, y: event.clientY };
       setAimFromTouch();
     }
