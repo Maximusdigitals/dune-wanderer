@@ -269,7 +269,7 @@ const results = {};
   await page.evaluate(() => window.__DUNE_WANDERER__.simulate(1));
 
   // Press and hold boosts while held; release stops it.
-  await page.evaluate(() => { const g = window.__DUNE_WANDERER__; g.player.boostMeter = 90; g.player.speed = 16; });
+  await page.evaluate(() => { const g = window.__DUNE_WANDERER__; g.player.boostMeter = 90; g.player.speed = 16; g.player.invulnT = 10; });
   const speedBeforeHold = await page.evaluate(() => window.__DUNE_WANDERER__.player.speed);
   await pointer(page, 'pointerdown', 15, 195, 700);
   await page.waitForTimeout(1000);
