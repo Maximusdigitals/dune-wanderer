@@ -180,115 +180,116 @@ const results = {};
     heading: window.__DUNE_WANDERER__.player.heading,
   }));
 
-  // Touch starting above the bottom zone does nothing.
-  await pointer(page, 'pointerdown', 10, 195, 220);
-  await pointer(page, 'pointermove', 10, 320, 220);
+  // Touch starting in the top third does nothing.
+  await pointer(page, 'pointerdown', 10, 195, 120);
+  await pointer(page, 'pointermove', 10, 320, 120);
   await page.waitForTimeout(250);
   const topTouch = await page.evaluate(() => ({
     swipeActive: window.__DUNE_MOBILE_CONTROLS__.swipeActive,
-    steer: window.__DUNE_MOBILE_CONTROLS__.steer,
-    boosts: window.__DUNE_MOBILE_CONTROLS__.boosts,
+    lane: window.__DUNE_WANDERER__.player.lane,
+    boostHeld: window.__DUNE_MOBILE_CONTROLS__.boostHeld,
   }));
-  await pointer(page, 'pointerup', 10, 320, 220);
-  // Touch in the middle band (above the bottom third) also does nothing:
-  // the old lower-45% zone is gone, only the bottom third steers.
-  await pointer(page, 'pointerdown', 16, 150, 520);
-  await pointer(page, 'pointermove', 16, 300, 520);
-  await page.waitForTimeout(120);
-  const midTouch = await page.evaluate(() => ({
-    swipeActive: window.__DUNE_MOBILE_CONTROLS__.swipeActive,
-    steer: window.__DUNE_MOBILE_CONTROLS__.steer,
-    boosts: window.__DUNE_MOBILE_CONTROLS__.boosts,
-  }));
-  await pointer(page, 'pointerup', 16, 300, 520);
+  await pointer(page, 'pointerup', 10, 320, 120);
 
-  // Bottom swipe right: tilts and steers right (heading decreases).
-  const headingBeforeRight = await page.evaluate(() => window.__DUNE_WANDERER__.player.heading);
-  await pointer(page, 'pointerdown', 11, 150, 760);
-  await pointer(page, 'pointermove', 11, 260, 760);
-  await page.waitForTimeout(200);
+  // Swipe right: one lane right, no holding needed.
+  await page.evaluate(() => { const g = window.__DUNE_WANDERER__; g.player.lane = 0; g.player.lateral = 0; });
+  await pointer(page, 'pointerdown', 11, 120, 700);
+  await pointer(page, 'pointermove', 11, 230, 700);
+  await page.waitForTimeout(150);
   const swipeRight = await page.evaluate(() => ({
-    active: window.__DUNE_MOBILE_CONTROLS__.swipeActive,
-    steer: window.__DUNE_MOBILE_CONTROLS__.steer,
-    dx: window.__DUNE_MOBILE_CONTROLS__.swipeDx,
+    lastSwipe: window.__DUNE_MOBILE_CONTROLS__.lastSwipe,
+    laneQueue: window.__DUNE_MOBILE_CONTROLS__.laneQueue,
   }));
-  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(1.2));
+  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(0.6));
   const afterRight = await page.evaluate(() => ({
-    heading: window.__DUNE_WANDERER__.player.heading,
-    tilt: window.__DUNE_WANDERER__.player.tilt.rotation.z,
+    lane: window.__DUNE_WANDERER__.player.lane,
+    lateral: window.__DUNE_WANDERER__.player.lateral,
     speed: window.__DUNE_WANDERER__.player.speed,
   }));
-  await page.screenshot({ path: 'screenshots/swipe-steer-right-mobile.png' });
-  await pointer(page, 'pointerup', 11, 260, 760);
-  await page.waitForTimeout(200);
+  await page.screenshot({ path: 'screenshots/swipe-lane-right-mobile.png' });
+  await pointer(page, 'pointerup', 11, 230, 700);
+  await page.waitForTimeout(150);
   const released = await page.evaluate(() => ({
     active: window.__DUNE_MOBILE_CONTROLS__.swipeActive,
-    steer: window.__DUNE_MOBILE_CONTROLS__.steer,
-    brake: window.__DUNE_MOBILE_CONTROLS__.brake,
+    boostHeld: window.__DUNE_MOBILE_CONTROLS__.boostHeld,
   }));
 
-  // Bottom swipe left: tilts and steers left (heading increases).
-  const headingBeforeLeft = await page.evaluate(() => window.__DUNE_WANDERER__.player.heading);
-  await pointer(page, 'pointerdown', 12, 260, 760);
-  await pointer(page, 'pointermove', 12, 150, 760);
-  await page.waitForTimeout(200);
-  const swipeLeft = await page.evaluate(() => ({
-    steer: window.__DUNE_MOBILE_CONTROLS__.steer,
-  }));
-  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(1.2));
+  // Swipe left twice: back through centre to the left lane.
+  await pointer(page, 'pointerdown', 12, 270, 700);
+  await pointer(page, 'pointermove', 12, 160, 700);
+  await page.waitForTimeout(120);
+  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(0.4));
+  const afterLeft1 = await page.evaluate(() => window.__DUNE_WANDERER__.player.lane);
+  await pointer(page, 'pointermove', 12, 60, 700);
+  await page.waitForTimeout(120);
+  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(0.6));
   const afterLeft = await page.evaluate(() => ({
-    heading: window.__DUNE_WANDERER__.player.heading,
-    tilt: window.__DUNE_WANDERER__.player.tilt.rotation.z,
+    lane: window.__DUNE_WANDERER__.player.lane,
+    lateral: window.__DUNE_WANDERER__.player.lateral,
   }));
-  await pointer(page, 'pointerup', 12, 150, 760);
+  await pointer(page, 'pointerup', 12, 60, 700);
 
-  // Sensitivity changes response: same 60 px swipe, low vs high setting.
-  async function steerForSensitivity(pct) {
-    await page.evaluate((value) => window.__DUNE_WANDERER__.setSensitivity(value / 100), pct);
-    await pointer(page, 'pointerdown', 13, 150, 760);
-    await pointer(page, 'pointermove', 13, 210, 760);
+  // Sensitivity sets swipe distance: a 30 px swipe fires at 180%
+  // (threshold ~19 px) but not at 40% (threshold ~85 px).
+  async function swipeForSensitivity(pct) {
+    await page.evaluate((value) => {
+      const g = window.__DUNE_WANDERER__;
+      g.setSensitivity(value / 100);
+      g.player.lane = 0; g.player.lateral = 0;
+      window.__DUNE_MOBILE_CONTROLS__.lastSwipe = null;
+    }, pct);
+    await pointer(page, 'pointerdown', 13, 150, 700);
+    await pointer(page, 'pointermove', 13, 180, 700);
     await page.waitForTimeout(150);
     const out = await page.evaluate(() => ({
-      steer: window.__DUNE_MOBILE_CONTROLS__.steer,
-      effective: window.__DUNE_MOBILE_CONTROLS__.steer * window.__DUNE_WANDERER__.getSensitivity(),
+      threshold: window.__DUNE_MOBILE_CONTROLS__.thresholdPx(),
+      lastSwipe: window.__DUNE_MOBILE_CONTROLS__.lastSwipe,
     }));
-    await pointer(page, 'pointerup', 13, 210, 760);
+    await pointer(page, 'pointerup', 13, 180, 700);
+    await page.evaluate(() => window.__DUNE_WANDERER__.simulate(0.3));
+    out.lane = await page.evaluate(() => window.__DUNE_WANDERER__.player.lane);
     return out;
   }
-  const steerLow = await steerForSensitivity(40);
-  const steerHigh = await steerForSensitivity(180);
+  const steerLow = await swipeForSensitivity(40);
+  const steerHigh = await swipeForSensitivity(180);
   await page.evaluate(() => window.__DUNE_WANDERER__.setSensitivity(0.75));
 
-  // Swipe down and hold brakes; release sails again.
-  await page.evaluate(() => { window.__DUNE_WANDERER__.player.speed = 20; });
-  await pointer(page, 'pointerdown', 14, 195, 680);
-  await pointer(page, 'pointermove', 14, 195, 790);
-  await page.waitForTimeout(200);
-  const braking = await page.evaluate(() => ({ brake: window.__DUNE_MOBILE_CONTROLS__.brake }));
-  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(1.2));
-  const brakedSpeed = await page.evaluate(() => window.__DUNE_WANDERER__.player.speed);
-  await pointer(page, 'pointerup', 14, 195, 790);
-
-  // Swipe up boosts once.
-  await page.evaluate(() => { window.__DUNE_WANDERER__.player.dashCd = 0; window.__DUNE_WANDERER__.player.speed = 12; });
-  await pointer(page, 'pointerdown', 15, 195, 800);
-  await pointer(page, 'pointermove', 15, 195, 690);
-  await page.waitForTimeout(250);
-  const boosted = await page.evaluate(() => ({
-    boosts: window.__DUNE_MOBILE_CONTROLS__.boosts,
-    dashT: window.__DUNE_WANDERER__.player.dashT,
-    dashCd: window.__DUNE_WANDERER__.player.dashCd,
+  // Swipe up jumps.
+  await page.evaluate(() => { const g = window.__DUNE_WANDERER__; g.player.airborne = false; g.player.jumpY = 0; });
+  await pointer(page, 'pointerdown', 14, 195, 760);
+  await pointer(page, 'pointermove', 14, 195, 640);
+  await page.waitForTimeout(150);
+  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(0.25));
+  const jumped = await page.evaluate(() => ({
+    airborne: window.__DUNE_WANDERER__.player.airborne,
+    jumpY: window.__DUNE_WANDERER__.player.jumpY,
+    lastSwipe: window.__DUNE_MOBILE_CONTROLS__.lastSwipe,
   }));
-  await pointer(page, 'pointerup', 15, 195, 690);
+  await pointer(page, 'pointerup', 14, 195, 640);
+  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(1));
 
-  // Third-person race view screenshot, staged toward gate 1.
+  // Press and hold boosts while held; release stops it.
+  await page.evaluate(() => { const g = window.__DUNE_WANDERER__; g.player.boostMeter = 90; g.player.speed = 16; });
+  const speedBeforeHold = await page.evaluate(() => window.__DUNE_WANDERER__.player.speed);
+  await pointer(page, 'pointerdown', 15, 195, 700);
+  await page.waitForTimeout(1000);
+  const holding = await page.evaluate(() => ({
+    boostHeld: window.__DUNE_MOBILE_CONTROLS__.boostHeld,
+  }));
+  await page.evaluate(() => window.__DUNE_WANDERER__.simulate(1.2));
+  const boosted = await page.evaluate(() => ({
+    boosting: window.__DUNE_WANDERER__.player.boosting,
+    speed: window.__DUNE_WANDERER__.player.speed,
+    meter: window.__DUNE_WANDERER__.player.boostMeter,
+  }));
+  await pointer(page, 'pointerup', 15, 195, 700);
+  await page.waitForTimeout(150);
+  const boostReleased = await page.evaluate(() => window.__DUNE_MOBILE_CONTROLS__.boostHeld);
+
+  // Third-person race view screenshot on the linear track.
   await page.evaluate(() => {
     const g = window.__DUNE_WANDERER__;
-    const gate = g.gates[1];
-    const prev = g.gates[0];
-    g.player.pos.set(prev.x + (gate.x - prev.x) * 0.45, 8, prev.z + (gate.z - prev.z) * 0.45);
-    g.player.heading = Math.atan2(gate.x - g.player.pos.x, gate.z - g.player.pos.z);
-    g.player.speed = 14;
+    g.player.s = 90; g.player.lane = 0; g.player.lateral = 0; g.player.speed = 16;
     g.resetView();
     g.simulate(0.6);
   });
@@ -299,9 +300,9 @@ const results = {};
 
   results.portrait = {
     home, homeFit, sensitivityHigh, multi, multiFit, single, singleFit, lockedTap,
-    before, autoSail, topTouch, midTouch, headingBeforeRight, swipeRight, afterRight, released,
-    headingBeforeLeft, swipeLeft, afterLeft, steerLow, steerHigh, braking, brakedSpeed,
-    boosted, view, hud, errors,
+    before, autoSail, topTouch, swipeRight, afterRight, released,
+    afterLeft1, afterLeft, steerLow, steerHigh, jumped, speedBeforeHold, holding,
+    boosted, boostReleased, view, hud, errors,
   };
   await page.close();
 }
@@ -328,7 +329,7 @@ const results = {};
   const state = await page.evaluate(() => ({
     mode: window.__DUNE_WANDERER__.state.mode,
     swipeActive: window.__DUNE_MOBILE_CONTROLS__.swipeActive,
-    steer: window.__DUNE_MOBILE_CONTROLS__.steer,
+    lastSwipe: window.__DUNE_MOBILE_CONTROLS__.lastSwipe,
     view: window.__DUNE_WANDERER__.getView(),
   }));
   await pointer(page, 'pointerup', 11, 430, 340);
@@ -391,25 +392,25 @@ if (p.single.zone !== 'single' || p.single.cards !== 11 || p.single.locked !== 1
 if (p.lockedTap.mode === 'playing') failures.push('locked level started on mobile');
 if (p.before.mode !== 'playing' || p.before.track !== 'tutorial-camp-run' || p.before.pads || !p.before.zone) failures.push(`tutorial start wrong: ${JSON.stringify(p.before)}`);
 if (p.before.view.mode !== 'third-person' || !p.before.view.sailVisible || !p.before.view.headVisible) failures.push(`not third person: ${JSON.stringify(p.before.view)}`);
-if (!(p.autoSail.speed > 8)) failures.push(`auto-sail did not sail with no touch: ${p.autoSail.speed}`);
-if (p.topTouch.swipeActive || p.topTouch.steer !== 0 || p.topTouch.boosts !== 0) failures.push(`top touch steered/boosted: ${JSON.stringify(p.topTouch)}`);
-if (p.midTouch.swipeActive || p.midTouch.steer !== 0) failures.push(`mid-screen touch above bottom third steered: ${JSON.stringify(p.midTouch)}`);
+if (!(p.autoSail.speed > 8)) failures.push(`auto-run did not run with no touch: ${p.autoSail.speed}`);
+if (p.topTouch.swipeActive || p.topTouch.boostHeld) failures.push(`top touch acted: ${JSON.stringify(p.topTouch)}`);
 if (p.before.leanTrack || p.before.leanDot || p.before.swipeHint || p.before.visibleSlider) failures.push(`visible gameplay slider still drawn: ${JSON.stringify(p.before)}`);
-if (!(Math.abs(p.before.zoneHeightFrac - 1 / 3) < 0.02) || !(Math.abs(p.before.bottomZoneStart - 2 / 3) < 0.001)) failures.push(`steering zone is not the bottom third: ${JSON.stringify(p.before)}`);
-if (!p.swipeRight.active || !(p.swipeRight.steer < -0.4)) failures.push(`bottom swipe right did not register: ${JSON.stringify(p.swipeRight)}`);
-if (!(p.afterRight.heading < p.headingBeforeRight - 0.08)) failures.push(`swipe right did not steer right: ${p.headingBeforeRight} -> ${p.afterRight.heading}`);
-if (p.released.active || p.released.steer !== 0 || p.released.brake) failures.push('swipe did not reset on release');
-if (!(p.swipeLeft.steer > 0.4)) failures.push(`bottom swipe left did not register: ${JSON.stringify(p.swipeLeft)}`);
-if (!(p.afterLeft.heading > p.headingBeforeLeft + 0.08)) failures.push(`swipe left did not steer left: ${p.headingBeforeLeft} -> ${p.afterLeft.heading}`);
-if (!(Math.abs(p.steerHigh.effective) > Math.abs(p.steerLow.effective) * 3)) failures.push(`sensitivity did not change response: ${JSON.stringify({ low: p.steerLow, high: p.steerHigh })}`);
-if (!p.braking.brake || !(p.brakedSpeed < 12)) failures.push(`swipe down brake failed: ${JSON.stringify({ braking: p.braking, speed: p.brakedSpeed })}`);
-if (!(p.boosted.boosts === 1 && p.boosted.dashT > 0.2 && p.boosted.dashCd > 0)) failures.push(`swipe up boost failed: ${JSON.stringify(p.boosted)}`);
+if (!(Math.abs(p.before.zoneHeightFrac - 2 / 3) < 0.02)) failures.push(`touch zone is not the lower two-thirds: ${JSON.stringify(p.before)}`);
+if (p.swipeRight.lastSwipe !== 'right') failures.push(`swipe right did not register: ${JSON.stringify(p.swipeRight)}`);
+if (!(p.afterRight.lane === 1 && p.afterRight.lateral > 3)) failures.push(`swipe right did not change lane: ${JSON.stringify(p.afterRight)}`);
+if (p.released.active || p.released.boostHeld) failures.push('touch did not reset on release');
+if (p.afterLeft1 !== 0 || !(p.afterLeft.lane === -1 && p.afterLeft.lateral < -3)) failures.push(`swipe left did not change lanes: ${JSON.stringify({ afterLeft1: p.afterLeft1, afterLeft: p.afterLeft })}`);
+if (!(p.steerLow.threshold > 60 && p.steerLow.lane === 0)) failures.push(`low sensitivity short swipe should not fire: ${JSON.stringify(p.steerLow)}`);
+if (!(p.steerHigh.threshold < 30 && p.steerHigh.lane === 1)) failures.push(`high sensitivity short swipe should fire: ${JSON.stringify(p.steerHigh)}`);
+if (!p.jumped.airborne || !(p.jumped.jumpY > 0.5) || p.jumped.lastSwipe !== 'up') failures.push(`swipe up jump failed: ${JSON.stringify(p.jumped)}`);
+if (!p.holding.boostHeld || !p.boosted.boosting || !(p.boosted.speed > p.speedBeforeHold + 4) || !(p.boosted.meter < 90)) failures.push(`hold boost failed: ${JSON.stringify({ holding: p.holding, boosted: p.boosted, before: p.speedBeforeHold })}`);
+if (p.boostReleased) failures.push('boost did not release');
 if (!(p.view.distance > 10 && p.view.behind > 0.7 && p.view.sailVisible)) failures.push(`chase camera not behind sail: ${JSON.stringify(p.view)}`);
 if (p.hud.centerCoveredBy.length) failures.push(`portrait HUD covers center: ${p.hud.centerCoveredBy.join(', ')}`);
 if (p.hud.outside.length) failures.push(`portrait HUD outside viewport: ${p.hud.outside.join(', ')}`);
 if (results.landscape.hud.centerCoveredBy.length) failures.push(`landscape HUD covers center: ${results.landscape.hud.centerCoveredBy.join(', ')}`);
 if (results.landscape.hud.outside.length) failures.push(`landscape HUD outside viewport: ${results.landscape.hud.outside.join(', ')}`);
-if (!results.landscape.state.swipeActive || !(results.landscape.state.steer < -0.4)) failures.push(`landscape bottom swipe failed: ${JSON.stringify(results.landscape.state)}`);
+if (!results.landscape.state.swipeActive || results.landscape.state.lastSwipe !== 'right') failures.push(`landscape bottom swipe failed: ${JSON.stringify(results.landscape.state)}`);
 const per = results.persistence;
 if (!(Math.abs(per.sensitivity - 1.25) < 0.001) || per.slider !== '125' || per.unlocked !== 3) failures.push(`sensitivity/progress did not persist: ${JSON.stringify(per)}`);
 if (results.killSwitch.enabled || results.killSwitch.rootExists || results.killSwitch.bodyClass) failures.push('kill switch did not disable mobile layer');

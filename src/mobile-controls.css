@@ -21,7 +21,7 @@ body.mobile-controls-active #game-canvas canvas {
   touch-action: none;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-/* Bottom-third steering zone, fully invisible during gameplay: no
+/* Lower two-thirds swipe zone, fully invisible during gameplay: no
    slider, bar, dot, hint or shading is drawn. The menu and pause
    sensitivity sliders are the only steering controls ever shown. */
 #mobile-swipe-zone {
@@ -29,7 +29,7 @@ body.mobile-controls-active #game-canvas canvas {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 33.334%;
+  height: 66.667%;
   display: none;
   pointer-events: none;
   touch-action: none;

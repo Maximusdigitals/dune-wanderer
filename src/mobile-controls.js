@@ -1,174 +1,136 @@
-// Temporary removable mobile playtest controls for Dune Wanderer racing.
+// Temporary removable mobile playtest layer. Delete with mobile-controls.css
+// and the initMobileControls hook in main.js to return to desktop-only.
 //
-// Removal: delete this file and src/mobile-controls.css, then remove the
-// initMobileControls import/hook and the mobileControls reads in src/main.js.
-// The desktop keyboard game does not depend on this layer.
-//
-// Kill switch: ?mobileControls=0 disables it, ?mobileControls=1 forces it.
-// By default it auto-enables only on coarse-pointer touch devices.
-//
-// Swipe layout (no toggle buttons, no pads, nothing drawn on screen):
-// - The boat auto-sails forward. The player only steers.
-// - Touch the BOTTOM THIRD of the screen and swipe/lean left or right:
-//   the board tilts and steers that way. A small swipe is a small tilt.
-//   Sensitivity is adjustable on the start and pause screens (default
-//   75%, gentle) and is applied in src/main.js.
-// - Swipe DOWN from the bottom area and hold to brake. Release to sail.
-// - Swipe UP sharply from the bottom area for one boost (gust dash).
-// - Touches that start above the bottom area do nothing, so they never
-//   fight steering. There is no floating joystick and no look layer:
-//   the third-person chase camera follows the sail on its own.
+// Linear runner touch controls, no pads and nothing drawn for steering:
+//   swipe left / right  -> change one lane (quick flick, no holding)
+//   swipe up            -> jump
+//   swipe down          -> slam down fast (land on enemies)
+//   press and hold      -> boost while held (after a short still press,
+//                          or keep holding after a swipe)
+// Touches start in the lower two-thirds of the screen. The menu/pause
+// sensitivity slider sets how short a swipe can be.
 import './mobile-controls.css';
 
-const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-// Bottom swipe zone: touches starting in the bottom third of the
-// screen steer. The zone is invisible: no slider, bar, dot or hint is
-// drawn during gameplay. Sensitivity lives in the menu and pause
-// screens only, where Maxwell asked to keep it.
-const BOTTOM_ZONE = 2 / 3;
-// Pixels of horizontal swipe for full tilt at 100% sensitivity. Large on
-// purpose: sensitivity must not be too much. At the 75% default a full
-// tilt takes about 187 px of thumb travel; a 40 px lean is a gentle tilt.
-const FULL_TILT_PX = 140;
+const TOUCH_ZONE_TOP = 1 / 3; // lower two-thirds of the screen
+const HOLD_MS = 220;
 
-function mobileControlsEnabled() {
-  const param = new URLSearchParams(location.search).get('mobileControls');
-  if (['0', 'off', 'false', 'no'].includes(param?.toLowerCase())) return false;
-  if (['1', 'on', 'true', 'yes'].includes(param?.toLowerCase())) return true;
-  return window.matchMedia?.('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && window.matchMedia?.('(hover: none)').matches);
-}
-
-export function initMobileControls(options = {}) {
+export function initMobileControls({ onPause, getMode, getSensitivity }) {
+  const params = new URLSearchParams(window.location.search);
+  const forced = params.get('mobileControls');
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
+  const enabled = forced === '1' || (forced !== '0' && coarse);
   const state = {
-    enabled: mobileControlsEnabled(),
-    // Raw swipe steer before sensitivity: +1 full left, -1 full right.
-    // (Same sign as the A/D keys in src/main.js.)
-    steer: 0,
-    brake: false,
-    swipeActive: false,
-    swipeDx: 0,
-    swipeDy: 0,
-    boosts: 0,
-    bottomZoneStart: BOTTOM_ZONE,
+    enabled,
+    laneQueue: 0,
+    jumpQueued: false,
+    slamQueued: false,
+    boostHeld: false,
     visibleSlider: false,
-    // Kept for older debug readers; there is no joystick any more.
     joystickActive: false,
-    moveX: 0,
-    moveY: 0,
-    moveMagnitude: 0,
+    swipeActive: false,
+    lastSwipe: null,
+    bottomZoneStart: TOUCH_ZONE_TOP,
+    thresholdPx: () => Math.round(Math.min(90, Math.max(16, 34 / (getSensitivity?.() || 0.75)))),
   };
   window.__DUNE_MOBILE_CONTROLS__ = state;
-  if (!state.enabled) return state;
+  if (!enabled) return state;
 
   document.body.classList.add('mobile-controls-active');
-
   const root = document.createElement('div');
   root.id = 'mobile-controls';
   root.innerHTML = `
-    <div id="mobile-swipe-zone" aria-label="Steering area: swipe left or right along the bottom third to tilt and steer, swipe up to boost, swipe down and hold to brake"></div>
+    <div id="mobile-swipe-zone" aria-hidden="true"></div>
     <button id="mobile-pause" class="mobile-button mobile-pause" type="button" aria-label="Pause">II</button>
   `;
-  document.getElementById('game-shell').appendChild(root);
-
+  document.body.appendChild(root);
   const zone = root.querySelector('#mobile-swipe-zone');
   const pauseButton = root.querySelector('#mobile-pause');
 
-  // Touch wording lives here so removing this layer restores desktop copy.
-  const startNote = document.querySelector('.start-note');
-  if (startNote) startNote.textContent = 'The boat sails itself. Swipe along the bottom of the screen to tilt and steer, swipe up to boost, swipe down and hold to brake. Set steering sensitivity above if it feels too sharp or too gentle.';
+  // Touch wording in menus. Desktop copy stays in index.html.
+  const tagline = document.querySelector('.tagline');
+  if (tagline) tagline.textContent = 'You run on your own. Swipe to change lane, swipe up to jump, hold to boost. Finish each level to unlock the next.';
   const controlsGrid = document.querySelector('.controls-grid');
   if (controlsGrid) {
     controlsGrid.innerHTML = `
-      <span><b>Bottom swipe</b> Tilt and steer left / right</span><span><b>Auto-sail</b> Boat sails itself</span>
-      <span><b>Swipe up</b> Boost (gust dash)</span><span><b>Swipe down + hold</b> Brake</span>
-      <span><b>Sensitivity slider</b> Gentle to sharp</span><span><b>II</b> Pause</span>`;
+      <span><b>Swipe left / right</b> Change lane</span><span><b>Swipe up</b> Jump</span>
+      <span><b>Press and hold</b> Boost while held</span><span><b>Swipe down</b> Slam down</span>
+      <span><b>Camera</b> Behind the sail</span><span><b>II</b> Pause</span>`;
   }
+  const warning = document.querySelector('.warning');
+  if (warning) warning.textContent = 'Straight run to the finish, no laps. Boost through enemies or land on them. Barriers and gaps: jump them.';
   const hint = document.getElementById('controls-hint');
-  if (hint) hint.innerHTML = '<b>Bottom swipe</b> steer &nbsp; <b>Up</b> boost &nbsp; <b>Down</b> brake';
-  const miniControls = document.querySelector('.mini-controls');
-  if (miniControls) miniControls.textContent = 'Bottom swipe steers · swipe up boosts · swipe down and hold brakes · sensitivity slider above';
+  if (hint) hint.innerHTML = '<b>Swipe</b> lane &nbsp; <b>Swipe up</b> jump &nbsp; <b>Hold</b> boost';
+  const mini = document.querySelector('.mini-controls');
+  if (mini) mini.textContent = 'Swipe lane · Swipe up jump · Hold boost · Swipe down slam';
 
-  let swipePointerId = null;
-  let startX = 0;
-  let startY = 0;
-  let boostFiredThisTouch = false;
-
-  const isPlaying = () => options.getMode?.() === 'playing';
-
-  function resetSwipe() {
-    swipePointerId = null;
-    state.swipeActive = false;
-    state.steer = 0;
-    state.brake = false;
-    state.swipeDx = 0;
-    state.swipeDy = 0;
+  const touches = new Map();
+  function refreshBoost() {
+    const now = performance.now();
+    state.boostHeld = [...touches.values()].some((t) => t.holding || now - t.startAt >= HOLD_MS);
+    state.swipeActive = touches.size > 0;
   }
-  function updateSwipe(clientX, clientY) {
-    const dx = clientX - startX;
-    const dy = clientY - startY;
-    state.swipeDx = dx;
-    state.swipeDy = dy;
-    // Small dead zone so a resting thumb does not wander the boat.
-    const effective = Math.abs(dx) < 6 ? 0 : dx - Math.sign(dx) * 6;
-    state.steer = clamp(-effective / FULL_TILT_PX, -1, 1);
-    // Brake: swipe down and hold. Steering still works while braking.
-    state.brake = dy > 42;
-    // Boost: one sharp swipe up per touch, mostly vertical so a hard
-    // steering swipe does not fire it by accident.
-    if (!boostFiredThisTouch && dy < -78 && Math.abs(dy) > Math.abs(dx) * 1.15) {
-      boostFiredThisTouch = true;
-      if (isPlaying()) {
-        options.onBoost?.();
-        state.boosts++;
+  function onDown(event) {
+    if (getMode() !== 'playing') return;
+    if (event.clientY < window.innerHeight * TOUCH_ZONE_TOP) return;
+    event.preventDefault();
+    try { zone.setPointerCapture?.(event.pointerId); } catch { /* synthetic pointer */ }
+    touches.set(event.pointerId, {
+      startX: event.clientX, startY: event.clientY,
+      startAt: performance.now(), holding: false, fired: false,
+    });
+    refreshBoost();
+  }
+  function onMove(event) {
+    const t = touches.get(event.pointerId);
+    if (!t) return;
+    event.preventDefault();
+    const dx = event.clientX - t.startX;
+    const dy = event.clientY - t.startY;
+    const threshold = state.thresholdPx();
+    if (!t.fired && Math.max(Math.abs(dx), Math.abs(dy)) >= threshold) {
+      t.holding = true; // keep holding after a swipe to boost
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        state.laneQueue = dx > 0 ? 1 : -1;
+        state.lastSwipe = dx > 0 ? 'right' : 'left';
+      } else if (dy < 0) {
+        state.jumpQueued = true;
+        state.lastSwipe = 'up';
+      } else {
+        state.slamQueued = true;
+        state.lastSwipe = 'down';
       }
+      // Re-arm from here so a second flick in the same touch works.
+      t.startX = event.clientX; t.startY = event.clientY;
     }
+    refreshBoost();
   }
-
-  // Only touches that START in the bottom zone steer. A touch starting
-  // higher up never reaches this handler and does nothing.
-  zone.addEventListener('pointerdown', (event) => {
-    if (!isPlaying() || swipePointerId !== null) return;
-    if (event.clientY < window.innerHeight * BOTTOM_ZONE) return;
+  function onUp(event) {
+    if (!touches.has(event.pointerId)) return;
     event.preventDefault();
-    swipePointerId = event.pointerId;
-    startX = event.clientX;
-    startY = event.clientY;
-    boostFiredThisTouch = false;
-    state.swipeActive = true;
-    try { zone.setPointerCapture(event.pointerId); } catch { /* synthetic test events may not capture */ }
-    updateSwipe(event.clientX, event.clientY);
-  }, { passive: false });
-  // Moves and releases are routed on the root by pointer id, so a thumb
-  // gliding up out of the zone keeps steering instead of dropping, and
-  // synthetic headless events that cannot capture still route.
-  root.addEventListener('pointermove', (event) => {
-    if (event.pointerId !== swipePointerId) return;
-    event.preventDefault();
-    updateSwipe(event.clientX, event.clientY);
-  }, { passive: false });
-  root.addEventListener('pointerup', (event) => {
-    if (event.pointerId === swipePointerId) resetSwipe();
-  }, { passive: false });
-  root.addEventListener('pointercancel', (event) => {
-    if (event.pointerId === swipePointerId) resetSwipe();
-  }, { passive: false });
+    touches.delete(event.pointerId);
+    refreshBoost();
+  }
+  zone.addEventListener('pointerdown', onDown);
+  zone.addEventListener('pointermove', onMove);
+  zone.addEventListener('pointerup', onUp);
+  zone.addEventListener('pointercancel', onUp);
+  // Hold-to-boost must engage even with a perfectly still finger.
+  setInterval(() => { if (touches.size) refreshBoost(); }, 60);
 
   pauseButton.addEventListener('pointerdown', (event) => event.stopPropagation());
-  pauseButton.addEventListener('click', () => options.onPause?.());
-
+  pauseButton.addEventListener('click', (event) => { event.stopPropagation(); onPause(); });
   document.addEventListener('gesturestart', (event) => event.preventDefault(), { passive: false });
   document.addEventListener('touchmove', (event) => {
-    if (isPlaying()) event.preventDefault();
+    if (getMode() === 'playing') event.preventDefault();
   }, { passive: false });
 
   function syncUi() {
-    const playing = isPlaying();
+    const playing = getMode() === 'playing';
     root.classList.toggle('playing', playing);
-    if (!playing && swipePointerId !== null) resetSwipe();
-    zone.classList.toggle('boost-cooling', playing && options.getDashReady?.() === false);
+    if (!playing && touches.size) { touches.clear(); refreshBoost(); }
+    else if (touches.size) refreshBoost();
     requestAnimationFrame(syncUi);
   }
   requestAnimationFrame(syncUi);
-
   return state;
 }
