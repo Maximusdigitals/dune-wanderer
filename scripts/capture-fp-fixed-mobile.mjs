@@ -52,7 +52,7 @@ const rects = await page.evaluate(() => {
   return {
     steer: { x: s.left + s.width / 2, y: s.top + s.height / 2 },
     fire: { x: f.left + f.width / 2, y: f.top + f.height / 2 },
-    sailVisible: window.__DUNE_WANDERER__.player.sail.visible,
+    sailVisible: window.__DUNE_WANDERER__?.player.sail.visible,
   };
 });
 console.log(JSON.stringify({ rects, errors }, null, 2));
@@ -63,7 +63,7 @@ await pointer('pointermove', 11, rects.steer.x + 30, rects.steer.y - 48);
 await page.waitForTimeout(600);
 await snap();
 // Hold the fixed FIRE button and glide it to aim while it keeps firing.
-const stonesBefore = await page.evaluate(() => window.__DUNE_WANDERER__.player.stones);
+const stonesBefore = await page.evaluate(() => window.__DUNE_WANDERER__?.player.stones);
 await pointer('pointerdown', 22, rects.fire.x, rects.fire.y);
 for (let i = 0; i < 10; i++) {
   await pointer('pointermove', 22, rects.fire.x - i * 12, rects.fire.y - i * 14);
@@ -84,9 +84,9 @@ await pointer('pointerup', 11, rects.steer.x + 30, rects.steer.y - 48);
 const after = await page.evaluate(() => ({
   mode: window.__DUNE_WANDERER__.state.mode,
   view: window.__DUNE_WANDERER__.getView(),
-  speed: window.__DUNE_WANDERER__.player.speed,
-  stones: window.__DUNE_WANDERER__.player.stones,
-  sailVisible: window.__DUNE_WANDERER__.player.sail.visible,
+  speed: window.__DUNE_WANDERER__?.player.speed,
+  stones: window.__DUNE_WANDERER__?.player.stones,
+  sailVisible: window.__DUNE_WANDERER__?.player.sail.visible,
   lookPitchOffset: window.__DUNE_MOBILE_CONTROLS__.lookPitchOffset,
 }));
 console.log(JSON.stringify({ frames: frame, stonesBefore, after, errors }, null, 2));

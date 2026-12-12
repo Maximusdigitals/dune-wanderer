@@ -39,7 +39,7 @@ async function snap() {
 await page.keyboard.down('KeyW');
 await page.keyboard.down('KeyA');
 await page.keyboard.down('Space');
-const stonesBefore = await page.evaluate(() => window.__DUNE_WANDERER__.player.stones);
+const stonesBefore = await page.evaluate(() => window.__DUNE_WANDERER__?.player.stones);
 for (let i = 0; i < 16; i++) {
   await page.waitForTimeout(450);
   await snap();
@@ -58,9 +58,9 @@ await snap();
 const after = await page.evaluate(() => ({
   mode: window.__DUNE_WANDERER__.state.mode,
   view: window.__DUNE_WANDERER__.getView(),
-  speed: window.__DUNE_WANDERER__.player.speed,
-  stones: window.__DUNE_WANDERER__.player.stones,
-  heading: window.__DUNE_WANDERER__.player.heading,
+  speed: window.__DUNE_WANDERER__?.player.speed,
+  stones: window.__DUNE_WANDERER__?.player.stones,
+  heading: window.__DUNE_WANDERER__?.player.heading,
 }));
 console.log(JSON.stringify({ frames: frame, stonesBefore, after, errors }, null, 2));
 await browser.close();
