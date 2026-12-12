@@ -7,9 +7,9 @@
 // Kill switch: ?mobileControls=0 disables it, ?mobileControls=1 forces it.
 // By default it auto-enables only on coarse-pointer touch devices.
 //
-// Swipe layout (no toggle buttons, no pads):
+// Swipe layout (no toggle buttons, no pads, nothing drawn on screen):
 // - The boat auto-sails forward. The player only steers.
-// - Touch the BOTTOM part of the screen and swipe/lean left or right:
+// - Touch the BOTTOM THIRD of the screen and swipe/lean left or right:
 //   the board tilts and steers that way. A small swipe is a small tilt.
 //   Sensitivity is adjustable on the start and pause screens (default
 //   75%, gentle) and is applied in src/main.js.
@@ -21,8 +21,11 @@
 import './mobile-controls.css';
 
 const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-// Bottom swipe zone: touches starting in the lower 45% of the screen steer.
-const BOTTOM_ZONE = 0.55;
+// Bottom swipe zone: touches starting in the bottom third of the
+// screen steer. The zone is invisible: no slider, bar, dot or hint is
+// drawn during gameplay. Sensitivity lives in the menu and pause
+// screens only, where Maxwell asked to keep it.
+const BOTTOM_ZONE = 2 / 3;
 // Pixels of horizontal swipe for full tilt at 100% sensitivity. Large on
 // purpose: sensitivity must not be too much. At the 75% default a full
 // tilt takes about 187 px of thumb travel; a 40 px lean is a gentle tilt.
@@ -46,6 +49,8 @@ export function initMobileControls(options = {}) {
     swipeDx: 0,
     swipeDy: 0,
     boosts: 0,
+    bottomZoneStart: BOTTOM_ZONE,
+    visibleSlider: false,
     // Kept for older debug readers; there is no joystick any more.
     joystickActive: false,
     moveX: 0,
@@ -60,16 +65,12 @@ export function initMobileControls(options = {}) {
   const root = document.createElement('div');
   root.id = 'mobile-controls';
   root.innerHTML = `
-    <div id="mobile-swipe-zone" aria-label="Steering area: swipe left or right along the bottom to tilt and steer, swipe up to boost, swipe down and hold to brake">
-      <div id="mobile-lean-track"><div id="mobile-lean-dot"></div></div>
-      <div id="mobile-swipe-hint">Swipe bottom to steer · up = boost · down = brake</div>
-    </div>
+    <div id="mobile-swipe-zone" aria-label="Steering area: swipe left or right along the bottom third to tilt and steer, swipe up to boost, swipe down and hold to brake"></div>
     <button id="mobile-pause" class="mobile-button mobile-pause" type="button" aria-label="Pause">II</button>
   `;
   document.getElementById('game-shell').appendChild(root);
 
   const zone = root.querySelector('#mobile-swipe-zone');
-  const leanDot = root.querySelector('#mobile-lean-dot');
   const pauseButton = root.querySelector('#mobile-pause');
 
   // Touch wording lives here so removing this layer restores desktop copy.
@@ -94,13 +95,6 @@ export function initMobileControls(options = {}) {
 
   const isPlaying = () => options.getMode?.() === 'playing';
 
-  function renderLean() {
-    // Dot travels opposite the steer sign: swipe right, dot right.
-    const pct = 50 - state.steer * 44;
-    leanDot.style.left = `${pct}%`;
-    zone.classList.toggle('braking', state.brake);
-    zone.classList.toggle('active', state.swipeActive);
-  }
   function resetSwipe() {
     swipePointerId = null;
     state.swipeActive = false;
@@ -108,7 +102,6 @@ export function initMobileControls(options = {}) {
     state.brake = false;
     state.swipeDx = 0;
     state.swipeDy = 0;
-    renderLean();
   }
   function updateSwipe(clientX, clientY) {
     const dx = clientX - startX;
@@ -129,7 +122,6 @@ export function initMobileControls(options = {}) {
         state.boosts++;
       }
     }
-    renderLean();
   }
 
   // Only touches that START in the bottom zone steer. A touch starting
@@ -176,7 +168,6 @@ export function initMobileControls(options = {}) {
     zone.classList.toggle('boost-cooling', playing && options.getDashReady?.() === false);
     requestAnimationFrame(syncUi);
   }
-  renderLean();
   requestAnimationFrame(syncUi);
 
   return state;

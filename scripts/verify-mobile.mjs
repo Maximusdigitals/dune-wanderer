@@ -165,6 +165,12 @@ const results = {};
     view: window.__DUNE_WANDERER__.getView(),
     pads: !!document.getElementById('mobile-steer') || !!document.getElementById('mobile-boost'),
     zone: !!document.getElementById('mobile-swipe-zone'),
+    leanTrack: !!document.getElementById('mobile-lean-track'),
+    leanDot: !!document.getElementById('mobile-lean-dot'),
+    swipeHint: !!document.getElementById('mobile-swipe-hint'),
+    zoneHeightFrac: (() => { const r = document.getElementById('mobile-swipe-zone').getBoundingClientRect(); return r.height / innerHeight; })(),
+    bottomZoneStart: window.__DUNE_MOBILE_CONTROLS__.bottomZoneStart,
+    visibleSlider: window.__DUNE_MOBILE_CONTROLS__.visibleSlider,
   }));
 
   // Auto-sail: no touch at all, the boat sails itself.
@@ -184,6 +190,17 @@ const results = {};
     boosts: window.__DUNE_MOBILE_CONTROLS__.boosts,
   }));
   await pointer(page, 'pointerup', 10, 320, 220);
+  // Touch in the middle band (above the bottom third) also does nothing:
+  // the old lower-45% zone is gone, only the bottom third steers.
+  await pointer(page, 'pointerdown', 16, 150, 520);
+  await pointer(page, 'pointermove', 16, 300, 520);
+  await page.waitForTimeout(120);
+  const midTouch = await page.evaluate(() => ({
+    swipeActive: window.__DUNE_MOBILE_CONTROLS__.swipeActive,
+    steer: window.__DUNE_MOBILE_CONTROLS__.steer,
+    boosts: window.__DUNE_MOBILE_CONTROLS__.boosts,
+  }));
+  await pointer(page, 'pointerup', 16, 300, 520);
 
   // Bottom swipe right: tilts and steers right (heading decreases).
   const headingBeforeRight = await page.evaluate(() => window.__DUNE_WANDERER__.player.heading);
@@ -282,7 +299,7 @@ const results = {};
 
   results.portrait = {
     home, homeFit, sensitivityHigh, multi, multiFit, single, singleFit, lockedTap,
-    before, autoSail, topTouch, headingBeforeRight, swipeRight, afterRight, released,
+    before, autoSail, topTouch, midTouch, headingBeforeRight, swipeRight, afterRight, released,
     headingBeforeLeft, swipeLeft, afterLeft, steerLow, steerHigh, braking, brakedSpeed,
     boosted, view, hud, errors,
   };
@@ -376,6 +393,9 @@ if (p.before.mode !== 'playing' || p.before.track !== 'tutorial-camp-run' || p.b
 if (p.before.view.mode !== 'third-person' || !p.before.view.sailVisible || !p.before.view.headVisible) failures.push(`not third person: ${JSON.stringify(p.before.view)}`);
 if (!(p.autoSail.speed > 8)) failures.push(`auto-sail did not sail with no touch: ${p.autoSail.speed}`);
 if (p.topTouch.swipeActive || p.topTouch.steer !== 0 || p.topTouch.boosts !== 0) failures.push(`top touch steered/boosted: ${JSON.stringify(p.topTouch)}`);
+if (p.midTouch.swipeActive || p.midTouch.steer !== 0) failures.push(`mid-screen touch above bottom third steered: ${JSON.stringify(p.midTouch)}`);
+if (p.before.leanTrack || p.before.leanDot || p.before.swipeHint || p.before.visibleSlider) failures.push(`visible gameplay slider still drawn: ${JSON.stringify(p.before)}`);
+if (!(Math.abs(p.before.zoneHeightFrac - 1 / 3) < 0.02) || !(Math.abs(p.before.bottomZoneStart - 2 / 3) < 0.001)) failures.push(`steering zone is not the bottom third: ${JSON.stringify(p.before)}`);
 if (!p.swipeRight.active || !(p.swipeRight.steer < -0.4)) failures.push(`bottom swipe right did not register: ${JSON.stringify(p.swipeRight)}`);
 if (!(p.afterRight.heading < p.headingBeforeRight - 0.08)) failures.push(`swipe right did not steer right: ${p.headingBeforeRight} -> ${p.afterRight.heading}`);
 if (p.released.active || p.released.steer !== 0 || p.released.brake) failures.push('swipe did not reset on release');
